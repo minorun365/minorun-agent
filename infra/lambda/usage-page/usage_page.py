@@ -93,7 +93,10 @@ LABELS = {"claude_api": "Sonnet 5.5（回答・Claude API）", "opus_api": "Opus
 REASONS = {"per_minute": "1分の上限", "daily_limit": "1日の上限", "bad_id": "IDの形", "too_long": "文字数", "stopped": "停止中", "banned": "利用停止"}
 FLAG_LABELS = {"off_topic": "目的外", "injection": "指示の書き換え", "personal_info": "個人情報", "bug_report": "不具合の報告", "abuse": "良識の逸脱"}
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
-PHONE = re.compile(r"(\+?\d[\d\- ]{8,}\d)")
+# 電話番号の形は保存側（agent/store.py）と同じ式。数字が続くだけで当てると、X の投稿番号や日付入りの URL まで伏せてしまう
+PHONE_JP = re.compile(r"(?<![\d-])(?:\+81[-\s]?\d{1,4}|0\d{1,4})[-\s]?\d{1,4}[-\s]?\d{3,4}(?![\d-])")
+PHONE_US = re.compile(r"(?<![\d-])(?:\+1[-\s]?)?\(?\d{3}\)?[-\s.]\d{3}[-\s.]\d{4}(?![\d-])")
+URL = re.compile(r"(https?://[^\s)\]>」』]+)")
 
 cw = boto3.client("cloudwatch")
 ddb = boto3.client("dynamodb")
@@ -1071,8 +1074,14 @@ def _register_owner(event):
     return _html("ok")
 
 
+def _mask_plain(text):
+    text = EMAIL.sub("［メール］", text)
+    return PHONE_US.sub("［電話番号］", PHONE_JP.sub("［電話番号］", text))
+
+
 def _mask(text):
-    return PHONE.sub("［電話番号］", EMAIL.sub("［メール］", text or ""))
+    """メールアドレスと電話番号の形を伏せる。URL の中は伏せない（貼られたリンクをそのまま読めるように）"""
+    return "".join(part if i % 2 else _mask_plain(part) for i, part in enumerate(URL.split(text or "")))
 
 
 # ---- 画面 -------------------------------------------------------------------

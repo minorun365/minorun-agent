@@ -515,3 +515,21 @@ class JudgedBanTests(unittest.TestCase):
         self.assertEqual([r['created_at'] for r in rows], ['1', '2'])
         self.assertEqual(m._points(rows[0]), 2)
         self.assertEqual(client.query.call_args_list[0].kwargs['ExpressionAttributeValues'], {':p': {'S': 'conv'}})
+
+
+class MaskTests(unittest.TestCase):
+    """一覧の伏せ字：電話番号とメールアドレスは伏せ、貼られた URL の中の数字の並びは壊さない"""
+    def test_url_digits_are_kept(self):
+        for text in ['https://x.com/addyosmani/status/2117512471930167377?a=EFD8rZUfs2joVB2FNTA&s=46',
+                     'https://speakerdeck.com/junjikoide/2026-11-13-fsipreevent-reinvent-no-arukikata-2026-v22',
+                     '[PR TIMES](https://prtimes.jp/main/html/rd/p/000000046.000109727.html) を見て']:
+            self.assertEqual(m._mask(text), text)
+
+    def test_phone_and_email_outside_url_are_masked(self):
+        self.assertEqual(m._mask('電話は 090-1234-5678 です'), '電話は ［電話番号］ です')
+        self.assertEqual(m._mask('ホテルは +1 702-414-1000'), 'ホテルは ［電話番号］')
+        self.assertEqual(m._mask('連絡は a@b.com へ'), '連絡は ［メール］ へ')
+        self.assertEqual(m._mask('https://x.com/a 09012345678'), 'https://x.com/a ［電話番号］')
+
+    def test_dates_are_kept(self):
+        self.assertEqual(m._mask('12/2 は 2026-12-02'), '12/2 は 2026-12-02')

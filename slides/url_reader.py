@@ -1,16 +1,24 @@
 """Strandsのページ取得に、公開ネットワーク限定の接続と取得上限を付ける。"""
 import asyncio
 import ipaddress
+import re
 import socket
 
 import httpx
 from strands.vended_tools.web_fetch import make_web_fetch
 
 
+TEXT_KINDS = ("text/html", "application/xhtml+xml", "text/plain", "text/markdown", "application/json")
+# 本文の代わりに中身ごと受け取ってモデルに読ませる資料（PDF・画像）。2026-11-29 Speaker Deck の PDF を渡されて作れなかった件から
+DOC_KINDS = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpeg", "image/webp": "webp", "image/gif": "gif"}
+DOC_MAX_BYTES = 30 * 1024 * 1024
+
+
 class PublicTransport(httpx.AsyncBaseTransport):
-    def __init__(self):
+    def __init__(self, docs=False):
         self.inner = httpx.AsyncHTTPTransport(retries=0)
         self.last_url = ""
+        self.docs = docs
 
     async def handle_async_request(self, request):
         url = request.url
@@ -28,14 +36,15 @@ class PublicTransport(httpx.AsyncBaseTransport):
         pinned = httpx.Request("GET", url.copy_with(host=str(ips[0])),
                                headers={"Host": url.netloc.decode(),
                                         "User-Agent": "MinorunAgent-WebFetch/1.0",
-                                        "Accept": "text/html,text/plain,application/json",
+                                        "Accept": ("application/pdf,image/*,*/*;q=0.5" if self.docs
+                                                   else "text/html,text/plain,application/json"),
                                         "Accept-Encoding": "identity"},
                                extensions={**request.extensions, "sni_hostname": url.host})
         response = await self.inner.handle_async_request(pinned)
         self.last_url = str(url)
         kind = response.headers.get("content-type", "").split(";")[0].lower().strip()
-        if 200 <= response.status_code < 300 and kind not in (
-                "text/html", "application/xhtml+xml", "text/plain", "text/markdown", "application/json"):
+        allowed = TEXT_KINDS + (tuple(DOC_KINDS) + ("application/octet-stream", "binary/octet-stream") if self.docs else ())
+        if 200 <= response.status_code < 300 and kind not in allowed:
             await response.aclose()
             raise ValueError("本文を抽出できるHTML・テキストのページではありません")
         return response
@@ -60,3 +69,56 @@ async def read_url(url):
         # 例外本文にはリダイレクト先の情報等が含まれるため返さない。
         return {"status": "unavailable", "url": url, "reason": type(error).__name__,
                 "note": "本文を取得できませんでした。読んだと断定せず、公開検索で補えるか確かめてください。"}
+
+
+def _sniff(data, kind):
+    if data[:5] == b"%PDF-":
+        return "pdf"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    return DOC_KINDS.get(kind)
+
+
+async def read_document(url):
+    """PDF・画像の URL から中身を取る。HTML なら Speaker Deck のページとして PDF の直リンクを探してもう一度取る"""
+    transport = PublicTransport(docs=True)
+    try:
+        async with asyncio.timeout(40):
+            async with httpx.AsyncClient(transport=transport, follow_redirects=True,
+                                         max_redirects=3, timeout=15, trust_env=False) as client:
+                for _ in range(2):
+                    async with client.stream("GET", url) as res:
+                        res.raise_for_status()
+                        kind = res.headers.get("content-type", "").split(";")[0].lower().strip()
+                        chunks, size = [], 0
+                        async for chunk in res.aiter_bytes():
+                            size += len(chunk)
+                            if size > DOC_MAX_BYTES:
+                                return {"status": "too_large", "url": url}
+                            chunks.append(chunk)
+                    data = b"".join(chunks)
+                    found = _sniff(data, kind)
+                    if found:
+                        return {"status": "ok", "url": transport.last_url, "kind": found, "data": data}
+                    nxt = speakerdeck_pdf(transport.last_url, data.decode("utf-8", "replace")) if kind in TEXT_KINDS else None
+                    if not nxt:
+                        break
+                    url = nxt
+        return {"status": "not_document", "url": url}
+    except (TimeoutError, httpx.HTTPError, ValueError, OSError) as error:
+        return {"status": "unavailable", "url": url, "reason": type(error).__name__}
+
+
+def speakerdeck_pdf(page_url, html_text):
+    """Speaker Deck の資料ページに載っている、その資料の PDF の直リンク"""
+    host = httpx.URL(page_url).host
+    if host not in ("speakerdeck.com", "www.speakerdeck.com"):
+        return None
+    m = re.search(r"https://files\.speakerdeck\.com/presentations/[0-9a-f]+/[^\"'\s<>?]+\.pdf", html_text)
+    return m.group(0) if m else None
