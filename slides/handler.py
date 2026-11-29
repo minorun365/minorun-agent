@@ -26,6 +26,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.util import Emu
 
+import claude_credits
 import credit
 import harness
 from core.prompts import HARNESS_RULES, RULES, TOPIC_RULES
@@ -47,15 +48,11 @@ bedrock = boto3.client("bedrock-runtime", region_name=REGION,
 # Opus は回答の Sonnet と同じく Claude API を先に呼び、使えないときだけ Bedrock で書く（2026-11-15 みのるん指示）。
 # 認証は回答と同じ ID 連携（実行ロール minorun-agent-slides が STS の証明書を Claude API の通行証と交換する）
 API_MODEL = os.environ.get("SLIDES_API_MODEL", "claude-opus-5-5")
-WIF = {"federation_rule_id": os.environ.get("CLAUDE_WIF_RULE_ID", ""),
-       "organization_id": os.environ.get("CLAUDE_WIF_ORGANIZATION_ID", ""),
-       "service_account_id": os.environ.get("CLAUDE_WIF_SERVICE_ACCOUNT_ID", "") or None}
-# この入れ物（Runtime のセッション）で Claude API を使えるか。待っても直らない失敗のあとは呼ばない
-API = {"client": None,
-       "off": None if os.environ.get("ANTHROPIC_PRIMARY", "on") == "on" and WIF["federation_rule_id"]
-       and WIF["organization_id"] else "switched_off",
+# この入れ物（Runtime のセッション）で Claude API を使えるか。クレジットは期限の近い順に使い（claude_credits）、
+# 待っても直らない失敗を受けたクレジットはこの入れ物で以後使わない
+API = {"clients": {},
+       "off": None if os.environ.get("ANTHROPIC_PRIMARY", "on") == "on" and claude_credits.CREDITS else "switched_off",
        "busy_until": 0.0}
-
 
 
 KIND = {"value": "article"}  # 1回の起動の間だけ持つ。画面が「記事を読む」と「出典を読む」を言い分ける
@@ -67,40 +64,17 @@ def status(job, stage, **extra):
                   ContentType="application/json", CacheControl="no-cache, max-age=0")
 
 
-def _identity_token():
-    sts = boto3.client("sts", region_name="us-east-1")  # GetWebIdentityToken は地域の窓口だけで受け付ける
-    return sts.get_web_identity_token(Audience=["https://api.anthropic.com"], SigningAlgorithm="RS256",
-                                      DurationSeconds=900)["WebIdentityToken"]
-
-
-def _permanent(error):
-    """クレジット切れ・認証の取り消しなど、待っても直らない失敗か（agent/fallback.py と同じ線引き）。"""
-    import anthropic
-    if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
-        return True
-    if isinstance(error, anthropic.WorkloadIdentityError):
-        return not re.search(r"HTTP 5\d\d", str(error))
-    if type(error).__name__ == "ClientError" and "GetWebIdentityToken" in str(error):
-        return True
-    if isinstance(error, anthropic.APIStatusError):
-        if error.status_code == 402 or getattr(error, "type", None) == "billing_error":
-            return True
-        if error.status_code == 400 and "credit balance" in str(error).lower():
-            return True
-    return False
-
-
-def _ask_claude_api(messages, rules):
+def _ask_claude_api(c, messages, rules):
     import anthropic
     import httpx
-    if API["client"] is None:
-        API["client"] = anthropic.Anthropic(
-            credentials=anthropic.WorkloadIdentityCredentials(identity_token_provider=_identity_token, **WIF),
+    if c["key"] not in API["clients"]:
+        API["clients"][c["key"]] = anthropic.Anthropic(
+            credentials=claude_credits.credentials(c),
             max_retries=0, timeout=httpx.Timeout(connect=5.0, read=120.0, write=30.0, pool=5.0))
     msgs = [{"role": m["role"], "content": [{"type": "text", "text": c["text"]} for c in m["content"]]}
             for m in messages]
     # 出力が長い（最大1.6万トークン）ので、SDK の決まりどおり stream で受けて最後にまとめる
-    with API["client"].messages.stream(model=API_MODEL, system=rules, messages=msgs, max_tokens=16000,
+    with API["clients"][c["key"]].messages.stream(model=API_MODEL, system=rules, messages=msgs, max_tokens=16000,
                                        output_config={"effort": EFFORT}) as stream:
         final = stream.get_final_message()
     text = "".join(b.text for b in final.content if b.type == "text")
@@ -112,17 +86,23 @@ def _ask_claude_api(messages, rules):
 def ask_model(messages, rules=RULES):
     """Claude API を先に呼び、使えないとき（断られた・混雑・通信の失敗）は同じ依頼を Bedrock で書く。
     利用者は完成を待っているだけなので、途中で失敗しても Bedrock で最初から書き直せばよい。"""
-    if not API["off"] and time.time() >= API["busy_until"]:
+    while not API["off"] and time.time() >= API["busy_until"]:
+        c = claude_credits.pick(credit.is_off)  # 期限の近いクレジットから順に
+        if c is None:
+            break
         try:
-            return _ask_claude_api(messages, rules)
+            return _ask_claude_api(c, messages, rules)
         except Exception as e:
-            if _permanent(e):
-                API["off"] = type(e).__name__
-                route = "disabled"
-            else:  # 混雑・一時的な障害・想定外。その回は Bedrock、60秒後に Claude API へ戻す
-                API["busy_until"] = time.time() + 60
-                route = "busy"
-            print(json.dumps({"model_route": route, "reason": type(e).__name__, "detail": str(e)[:300]}))
+            if claude_credits.is_permanent(e):
+                claude_credits.kill(c, type(e).__name__)
+                claude_credits.log("disabled", c, reason=type(e).__name__, detail=str(e)[:300])
+                if claude_credits.is_out_of_credit(e):
+                    credit.switch_off(c, f"slides:{type(e).__name__}")
+                continue  # 次のクレジットで書き直す
+            # 混雑・一時的な障害・想定外。その回は Bedrock、60秒後に Claude API へ戻す
+            API["busy_until"] = time.time() + 60
+            claude_credits.log("busy", c, reason=type(e).__name__, detail=str(e)[:300])
+            break
     res = bedrock.converse(
         modelId=MODEL, system=[{"text": rules}], messages=messages,
         inferenceConfig={"maxTokens": 16000},
@@ -618,9 +598,6 @@ def with_harness(job, prompt, rules, domain, refs, work, usage):
 
 def oneshot(job, prompt, rules, domain, refs, work, usage):
     """Harness を使えなかったときの書き方（2026-11-21 まで本番だった、1回書かせて測る流れ）。返すのは (md, result, assets)"""
-    _, why = credit.route()
-    if why.startswith(("near_limit", "switched_off")):  # クレジットが尽きる手前なら、この書き方でも Claude API を使わない
-        API["off"] = API["off"] or "credit_near_limit"
     messages = [{"role": "user", "content": [{"text": prompt}]}]
     raw, u = ask_model(messages, rules)
     usage.append(u)

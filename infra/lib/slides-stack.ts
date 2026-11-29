@@ -9,6 +9,7 @@ import * as cr from 'aws-cdk-lib/custom-resources';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
+import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -205,15 +206,12 @@ export class SlidesStack extends cdk.Stack {
       // Harness を使えなかったときの書き方（1回書かせて測る）は、回答と同じ ID 連携で Claude API を先に使う（2026-11-15 みのるん指示）
       ANTHROPIC_PRIMARY: 'on',
       SLIDES_API_MODEL: 'claude-opus-5-5',
-      // Claude Console の Workload identity で作った ID 連携（回答と同じルール）。秘密の値ではない
-      CLAUDE_WIF_RULE_ID: process.env.CLAUDE_WIF_RULE_ID ?? '',
-      CLAUDE_WIF_ORGANIZATION_ID: process.env.CLAUDE_WIF_ORGANIZATION_ID ?? '',
-      CLAUDE_WIF_SERVICE_ACCOUNT_ID: process.env.CLAUDE_WIF_SERVICE_ACCOUNT_ID ?? '',
+      // Claude API のクレジット（期限の近い順に使う）。中身は claude-credits.ts
+      CLAUDE_CREDITS: CLAUDE_CREDITS_ENV,
       HARNESS_ARN: this.harness.attrArn,
       CLAUDE_API_KEY_ARN: apiKeyArn,
       CONVERSATION_TABLE: 'minorun-agent-conversations',
       // クレジット（月 $100）のうち、ここまで使ったら Bedrock へ回す線（2026-11-21 みのるん承認の $90）。クレジットが戻る日も合わせる
-      CREDIT_LIMIT_USD: '90',
       CREDIT_RESET_DAY: process.env.CREDIT_RESET_DAY ?? '3',  // Max の API クレジットは毎月3日 9:00 JST に切り替わる（Console の有効期限で確認。2026-11-22）
       SLIDES_JOB_ESTIMATE_USD: '3',
     };

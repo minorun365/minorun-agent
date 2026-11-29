@@ -13,8 +13,12 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "slides"))
 os.environ.setdefault("SLIDES_BUCKET", "test-bucket")
-os.environ.update(CLAUDE_WIF_RULE_ID="fdrl_x", CLAUDE_WIF_ORGANIZATION_ID="org", ANTHROPIC_PRIMARY="on")
+import claude_credits  # noqa: E402
 import handler  # noqa: E402
+
+# ほかの試験が先に handler を読み込むこともあるので、クレジットは環境変数でなく試験ごとに差し込む
+CREDITS = claude_credits.load({"CLAUDE_CREDITS": '[{"name": "soon", "org": "o1", "rule": "r1", "expires": "2099-12-03T09:00:00+09:00"}, '
+                                                 '{"name": "late", "org": "o2", "rule": "r2", "expires": "2099-12-15T09:00:00+09:00"}]'})
 
 MESSAGES = [{"role": "user", "content": [{"text": "記事"}]}]
 BEDROCK = {"output": {"message": {"content": [{"text": "bedrock の本文"}]}}, "usage": {"inputTokens": 10, "outputTokens": 5}}
@@ -27,8 +31,12 @@ def status_error(cls, code, message="error"):
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
-        handler.API.update(client=None, off=None, busy_until=0.0)
+        handler.API.update(clients={}, off=None, busy_until=0.0)
         self.bedrock = mock.patch.object(handler.bedrock, "converse", return_value=BEDROCK).start()
+        mock.patch.object(claude_credits, "DEAD", {}).start()
+        mock.patch.object(claude_credits, "CREDITS", CREDITS).start()
+        mock.patch.object(handler.credit, "is_off", return_value=False).start()
+        self.switch_off = mock.patch.object(handler.credit, "switch_off").start()
         self.addCleanup(mock.patch.stopall)
 
     def test_claude_api_first(self):
@@ -38,15 +46,31 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(usage["model"], "claude-opus-5-5")
         self.bedrock.assert_not_called()
 
-    def test_credit_exhausted_turns_api_off_for_this_container(self):
+    def test_soonest_credit_first_then_the_next_one_when_exhausted(self):
+        err = status_error(anthropic.BadRequestError, 400, "Your credit balance is too low")
+        seen = []
+
+        def api(c, messages, rules):
+            seen.append(c["name"])
+            if c["name"] == "soon":
+                raise err
+            return "api の本文", {"input": 1, "output": 2, "model": "claude-opus-5-5"}
+        with mock.patch.object(handler, "_ask_claude_api", side_effect=api):
+            text, _ = handler.ask_model(MESSAGES)
+            handler.ask_model(MESSAGES)
+        self.assertEqual(text, "api の本文")
+        self.assertEqual(seen, ["soon", "late", "late"])  # 尽きたクレジットは2回目から呼ばない
+        self.assertEqual(self.switch_off.call_args.args[0]["name"], "soon")
+        self.bedrock.assert_not_called()
+
+    def test_all_credits_exhausted_uses_bedrock(self):
         err = status_error(anthropic.BadRequestError, 400, "Your credit balance is too low")
         with mock.patch.object(handler, "_ask_claude_api", side_effect=err) as api:
             text, usage = handler.ask_model(MESSAGES)
             handler.ask_model(MESSAGES)
         self.assertEqual(text, "bedrock の本文")
         self.assertEqual(usage["model"], handler.MODEL)
-        self.assertEqual(api.call_count, 1)  # 2回目は Claude API を呼ばない
-        self.assertEqual(handler.API["off"], "BadRequestError")
+        self.assertEqual(api.call_count, 2)  # クレジットごとに1回だけ
 
     def test_busy_goes_to_bedrock_once_then_back_later(self):
         with mock.patch.object(handler, "_ask_claude_api", side_effect=status_error(anthropic.RateLimitError, 429)) as api:
@@ -73,8 +97,9 @@ class RouteTests(unittest.TestCase):
         stream.__enter__.return_value.get_final_message.return_value = final
         client = mock.Mock()
         client.messages.stream.return_value = stream
-        handler.API["client"] = client
-        text, usage = handler._ask_claude_api(MESSAGES, "規則")
+        c = CREDITS[0]
+        handler.API["clients"][c["key"]] = client
+        text, usage = handler._ask_claude_api(c, MESSAGES, "規則")
         kwargs = client.messages.stream.call_args.kwargs
         self.assertEqual(kwargs["model"], "claude-opus-5-5")
         self.assertEqual(kwargs["system"], "規則")

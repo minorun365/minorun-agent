@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 with patch.dict(os.environ, MODEL_ID='test', LOG_TABLE='logs', STATE_TABLE='state', TOPIC_ARN='topic'), patch.dict(sys.modules, {'boto3': types.SimpleNamespace(client=lambda *a, **k: MagicMock())}):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'infra/lambda/turn-flag'))
     spec = importlib.util.spec_from_file_location('turn_flag', Path(__file__).resolve().parents[2] / 'infra/lambda/turn-flag/turn_flag.py')
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -123,6 +124,12 @@ class ClaudeApiFirst(unittest.TestCase):
         self.tf = tf = m
         self.saved = dict(tf.API)
         self.addCleanup(lambda: tf.API.update(self.saved))
+        cc = tf.claude_credits
+        self.credits = cc.load({"CLAUDE_CREDITS": '[{"name": "soon", "org": "o", "rule": "r", "expires": "2099-12-03T09:00:00+09:00"},'
+                                                   ' {"name": "late", "org": "o2", "rule": "r2", "expires": "2099-12-15T09:00:00+09:00"}]'})
+        for p in (patch.object(cc, "CREDITS", self.credits), patch.object(cc, "DEAD", {})):
+            p.start()
+            self.addCleanup(p.stop)
 
     def _msg(self, text):
         from types import SimpleNamespace as NS
@@ -131,7 +138,7 @@ class ClaudeApiFirst(unittest.TestCase):
     def test_uses_claude_api_when_on(self):
         client = MagicMock()
         client.messages.create.return_value = self._msg("ok")
-        self.tf.API.update(off=None, busy_until=0.0, client=client)
+        self.tf.API.update(off=None, busy_until=0.0, clients={self.credits[0]["key"]: client})
         with patch.object(self.tf.bedrock, "converse") as converse:
             self.assertEqual(self.tf._ask("q"), "ok")
             converse.assert_not_called()
@@ -140,9 +147,24 @@ class ClaudeApiFirst(unittest.TestCase):
     def test_falls_back_to_bedrock_and_pauses_on_failure(self):
         client = MagicMock()
         client.messages.create.side_effect = RuntimeError("boom")
-        self.tf.API.update(off=None, busy_until=0.0, client=client)
+        self.tf.API.update(off=None, busy_until=0.0, clients={self.credits[0]["key"]: client})
         with patch.object(self.tf.bedrock, "converse", return_value={
                 "output": {"message": {"content": [{"text": "bedrock"}]}}}):
             self.assertEqual(self.tf._ask("q"), "bedrock")
         self.assertIsNone(self.tf.API["off"])
         self.assertGreater(self.tf.API["busy_until"], 0)
+
+    def test_exhausted_credit_moves_to_the_next_one(self):
+        import anthropic
+        import httpx
+        dead = MagicMock()
+        dead.messages.create.side_effect = anthropic.BadRequestError(
+            "Your credit balance is too low", response=httpx.Response(400, request=httpx.Request("POST", "https://x")), body=None)
+        live = MagicMock()
+        live.messages.create.return_value = self._msg("ok")
+        self.tf.API.update(off=None, busy_until=0.0, clients={self.credits[0]["key"]: dead, self.credits[1]["key"]: live})
+        with patch.object(self.tf.bedrock, "converse") as converse:
+            self.assertEqual(self.tf._ask("q"), "ok")
+            self.assertEqual(self.tf._ask("q"), "ok")
+            converse.assert_not_called()
+        dead.messages.create.assert_called_once()

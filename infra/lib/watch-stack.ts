@@ -21,6 +21,7 @@ import type { Construct } from 'constructs';
 import type { AgentStack } from './agent-stack.js';
 import type { EntryStack } from './entry-stack.js';
 import type { KnowledgeStack } from './knowledge-stack.js';
+import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const authFile = path.join(currentDir, '../.auth.json');
@@ -399,9 +400,8 @@ export class WatchStack extends cdk.Stack {
         // 仕分けも Claude API を先に使う（止めるときは off）。ID は agent-stack.ts の回答と同じルール
         ANTHROPIC_PRIMARY: 'on',
         MODEL_API: 'claude-haiku-5-5',
-        CLAUDE_WIF_RULE_ID: process.env.CLAUDE_WIF_RULE_ID ?? '',
-        CLAUDE_WIF_ORGANIZATION_ID: process.env.CLAUDE_WIF_ORGANIZATION_ID ?? '',
-        CLAUDE_WIF_SERVICE_ACCOUNT_ID: process.env.CLAUDE_WIF_SERVICE_ACCOUNT_ID ?? '',
+        // Claude API のクレジット（期限の近い順に使う）。中身は claude-credits.ts
+        CLAUDE_CREDITS: CLAUDE_CREDITS_ENV,
         LOG_TABLE: 'minorun-agent-conversations',
         STATE_TABLE: 'minorun-agent-usage',
         ADMIN_BASE_URL: props.adminBaseUrl,

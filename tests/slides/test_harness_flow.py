@@ -66,28 +66,12 @@ class CreditRouteTests(unittest.TestCase):
         mock.patch.object(credit, "key_ready", return_value=True).start()
         self.get = mock.patch.object(credit, "_get", return_value={}).start()
 
-    def test_api_while_under_the_line(self):
-        with mock.patch.object(credit, "spent", return_value=40.0):
-            self.assertEqual(credit.route()[0], "api")
-
-    def test_bedrock_just_before_the_line(self):
-        # 線は $90、1本の見込みは $3。$87 を超えたら、その1本から Bedrock
-        with mock.patch.object(credit, "spent", return_value=87.5):
-            route, why = credit.route()
-        self.assertEqual(route, "bedrock")
-        self.assertTrue(why.startswith("near_limit"))
-
-    def test_bedrock_after_switch_off(self):
-        self.get.return_value = {"reason": {"S": "credit balance"}}
-        self.assertEqual(credit.route(), ("bedrock", "switched_off"))
+    def test_api_when_the_key_exists(self):
+        self.assertEqual(credit.route(), ("api", "api_key"))
 
     def test_bedrock_without_key(self):
         with mock.patch.object(credit, "key_ready", return_value=False):
             self.assertEqual(credit.route(), ("bedrock", "no_api_key"))
-
-    def test_bedrock_when_meter_fails(self):
-        with mock.patch.object(credit, "spent", side_effect=RuntimeError("ddb")):
-            self.assertEqual(credit.route(), ("bedrock", "meter_unavailable"))
 
     def test_period_starts_on_reset_day(self):
         with mock.patch.object(credit, "RESET_DAY", 15):
@@ -122,7 +106,7 @@ class HarnessFallbackTests(unittest.TestCase):
         self.assertEqual(calls[0][0], calls[1][0])  # 同じセッションで続ける
         self.assertEqual(res["route"], "bedrock")
         self.assertIsNone(res["error"])
-        self.off.assert_called_once()
+        self.off.assert_not_called()  # API キーの道は claude_credits の台帳と別。印は立てずに Bedrock で続ける
         self.assertEqual([u["model"] for u in res["usage"]], ["claude-opus-5-5", "global.anthropic.claude-opus-5-5"])
 
     def test_bedrock_failure_is_not_retried(self):

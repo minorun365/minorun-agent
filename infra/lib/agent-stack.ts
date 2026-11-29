@@ -9,6 +9,7 @@ import * as cr from 'aws-cdk-lib/custom-resources';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
+import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -189,12 +190,8 @@ export class AgentStack extends cdk.Stack {
         // on のあいだ回答は Claude API（Max プランの API クレジット）を先に使う。off で Bedrock だけに戻す
         ANTHROPIC_PRIMARY: 'on',
         MODEL_MAIN_API: 'claude-sonnet-5-5',
-        // Claude Console の Workload identity で作った ID 連携。未設定なら回答は Bedrock だけで動く
-        CLAUDE_WIF_RULE_ID: process.env.CLAUDE_WIF_RULE_ID ?? '',
-        CLAUDE_WIF_ORGANIZATION_ID: process.env.CLAUDE_WIF_ORGANIZATION_ID ?? '',
-        CLAUDE_WIF_SERVICE_ACCOUNT_ID: process.env.CLAUDE_WIF_SERVICE_ACCOUNT_ID ?? '',
-        // クレジットの線（回答＋スライド作成の今の期の使用額）。超えたら回答も Bedrock だけ。値はスライド作成機能と揃える
-        CREDIT_LIMIT_USD: '90',
+        // Claude API のクレジット（期限の近い順に使う）。中身は claude-credits.ts
+        CLAUDE_CREDITS: CLAUDE_CREDITS_ENV,
         CREDIT_RESET_DAY: process.env.CREDIT_RESET_DAY ?? '3',
         MODEL_AUX: 'global.anthropic.claude-haiku-5-5',
         MAIN_EFFORT: 'low',

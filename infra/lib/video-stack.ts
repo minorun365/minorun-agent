@@ -10,6 +10,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
+import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -107,10 +108,8 @@ export class VideoStack extends cdk.Stack {
         VIDEO_API_MODEL: 'claude-opus-5-5',
         VIDEO_EFFORT: 'medium',
         ANTHROPIC_PRIMARY: 'on',
-        // Claude Console の Workload identity で作った ID 連携。未設定なら Bedrock だけで動く
-        CLAUDE_WIF_RULE_ID: process.env.CLAUDE_WIF_RULE_ID ?? '',
-        CLAUDE_WIF_ORGANIZATION_ID: process.env.CLAUDE_WIF_ORGANIZATION_ID ?? '',
-        CLAUDE_WIF_SERVICE_ACCOUNT_ID: process.env.CLAUDE_WIF_SERVICE_ACCOUNT_ID ?? '',
+        // Claude API のクレジット（期限の近い順に使う）。中身は claude-credits.ts
+        CLAUDE_CREDITS: CLAUDE_CREDITS_ENV,
       },
     });
     this.worker.node.addDependency(role);

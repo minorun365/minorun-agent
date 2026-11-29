@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 
 import boto3
+
+import claude_credits
 from botocore.config import Config
 
 REGION = os.environ.get("AWS_REGION", "us-west-2")
@@ -26,51 +28,21 @@ EFFORT = os.environ.get("VIDEO_EFFORT", "medium")
 BATCH = 10
 
 _bedrock = None
-API = {"client": None, "off": None, "busy_until": 0.0}
+API = {"clients": {}, "busy_until": 0.0}
 USAGE = {"input": 0, "output": 0, "calls": 0}
 
 
-def _wif():
-    return {"federation_rule_id": os.environ.get("CLAUDE_WIF_RULE_ID", ""),
-            "organization_id": os.environ.get("CLAUDE_WIF_ORGANIZATION_ID", ""),
-            "service_account_id": os.environ.get("CLAUDE_WIF_SERVICE_ACCOUNT_ID", "") or None}
-
-
 def _api_on():
-    w = _wif()
-    return (os.environ.get("ANTHROPIC_PRIMARY", "on") == "on" and w["federation_rule_id"] and w["organization_id"]
-            and not API["off"] and time.time() >= API["busy_until"])
+    return (os.environ.get("ANTHROPIC_PRIMARY", "on") == "on" and claude_credits.CREDITS
+            and time.time() >= API["busy_until"])
 
 
-def _identity_token():
-    sts = boto3.client("sts", region_name="us-east-1")
-    return sts.get_web_identity_token(Audience=["https://api.anthropic.com"], SigningAlgorithm="RS256",
-                                      DurationSeconds=900)["WebIdentityToken"]
-
-
-def _permanent(error):
-    """待っても直らない失敗か（slides/handler.py と同じ線引き）"""
-    import anthropic
-    if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
-        return True
-    if isinstance(error, anthropic.WorkloadIdentityError):
-        return not re.search(r"HTTP 5\d\d", str(error))
-    if type(error).__name__ == "ClientError" and "GetWebIdentityToken" in str(error):
-        return True
-    if isinstance(error, anthropic.APIStatusError):
-        if error.status_code == 402 or getattr(error, "type", None) == "billing_error":
-            return True
-        if error.status_code == 400 and "credit balance" in str(error).lower():
-            return True
-    return False
-
-
-def _ask_api(parts, rules, max_tokens):
+def _ask_api(c, parts, rules, max_tokens):
     import anthropic
     import httpx
-    if API["client"] is None:
-        API["client"] = anthropic.Anthropic(
-            credentials=anthropic.WorkloadIdentityCredentials(identity_token_provider=_identity_token, **_wif()),
+    if c["key"] not in API["clients"]:
+        API["clients"][c["key"]] = anthropic.Anthropic(
+            credentials=claude_credits.credentials(c),
             max_retries=0, timeout=httpx.Timeout(connect=5.0, read=300.0, write=60.0, pool=5.0))
     content = []
     for p in parts:
@@ -79,7 +51,7 @@ def _ask_api(parts, rules, max_tokens):
                                                         "data": base64.b64encode(p["image"]).decode()}})
         else:
             content.append({"type": "text", "text": p["text"]})
-    with API["client"].messages.stream(model=API_MODEL, system=rules, max_tokens=max_tokens,
+    with API["clients"][c["key"]].messages.stream(model=API_MODEL, system=rules, max_tokens=max_tokens,
                                        messages=[{"role": "user", "content": content}],
                                        output_config={"effort": EFFORT}) as stream:
         final = stream.get_final_message()
@@ -106,15 +78,19 @@ def _ask_bedrock(parts, rules, max_tokens):
 def ask(parts, rules, max_tokens=16000):
     """Claude API を先に呼び、使えないときだけ Bedrock（AGENTS.md の決まり）。parts は {"text"} か {"image": bytes} の並び"""
     text = None
-    if _api_on():
+    while text is None and _api_on():
+        c = claude_credits.pick()  # 期限の近いクレジットから順に。断られたら次のクレジットで頼み直す
+        if c is None:
+            break
         try:
-            text, (i, o) = _ask_api(parts, rules, max_tokens)
+            text, (i, o) = _ask_api(c, parts, rules, max_tokens)
         except Exception as e:
-            if _permanent(e):
-                API["off"] = type(e).__name__
-            else:
-                API["busy_until"] = time.time() + 60
-            print(json.dumps({"model_route": "bedrock", "reason": type(e).__name__, "detail": str(e)[:300]}))
+            if claude_credits.is_permanent(e):
+                claude_credits.kill(c, type(e).__name__)
+                claude_credits.log("disabled", c, reason=type(e).__name__, detail=str(e)[:300])
+                continue
+            API["busy_until"] = time.time() + 60
+            claude_credits.log("busy", c, reason=type(e).__name__, detail=str(e)[:300])
     if text is None:
         text, (i, o) = _ask_bedrock(parts, rules, max_tokens)
     USAGE["input"] += i

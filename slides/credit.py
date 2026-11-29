@@ -1,11 +1,9 @@
-"""Claude API のクレジット（Max プランに付く月 $100）の見張り。
+"""Claude API のクレジットの台帳（回答側の agent/credit.py と同じ表を読み書きする）。
 
-スライド作成機能は Claude API を先に使い、今月の使用額が線（CREDIT_LIMIT_USD）に近づいたら Bedrock へ回す（2026-11-21 みのるん指示）。
-クレジットの残高を直接読む API は無いので、自分たちで使った額を足し上げる。
-- 回答（と仕分け）が Claude API で払った分：会話の表の usage.calls のうち、モデル名が claude- で始まる呼び出しの usd
-- スライド作成機能が Claude API で払った分：回数の表の credit#slides#<期> に足していく
-足し上げた額は回数の表に5分だけ置き、1本ごとに会話の表を読み直さない。
-クレジット切れのエラーが返ったら credit#off#<期> を立て、その期の残りは Bedrock だけで作る。
+スライド作成機能の書き直し（handler.ask_model）は、回答と同じく claude_credits のクレジットを期限の近い順に使う。
+クレジットが尽きたら credit#off#<名前>#<期限> を立て、回答・スライド作成のどちらも以後そのクレジットを飛ばす（2026-11-29）。
+Harness の道（AgentCore Identity の API キー）は、キーを作ったときだけ Claude API を使う（いまは作っていないので Bedrock）。
+スライド作成機能が Claude API で払った額は credit#slides#<期> に足し、監視ページの集計に使う。
 """
 
 import datetime
@@ -19,8 +17,6 @@ REGION = os.environ.get("AWS_REGION", "us-west-2")
 QUOTA_TABLE = os.environ.get("SLIDES_TABLE", "")
 LOG_TABLE = os.environ.get("CONVERSATION_TABLE", "")
 KEY_ARN = os.environ.get("CLAUDE_API_KEY_ARN", "")
-LIMIT = float(os.environ.get("CREDIT_LIMIT_USD", "90"))
-JOB_ESTIMATE = float(os.environ.get("SLIDES_JOB_ESTIMATE_USD", "3"))
 # クレジットが戻る日（毎月この日の日本時間0時から次の期）。Claude Console で確かめた日に合わせる
 RESET_DAY = max(1, min(28, int(os.environ.get("CREDIT_RESET_DAY", "1"))))
 CACHE_SECONDS = 300
@@ -84,21 +80,6 @@ def _expires(days=70):
     return {"N": str(int(time.time()) + days * 86400)}
 
 
-def spent(now=None):
-    """今の期に Claude API で払った額（回答＋スライド）。回答の分は5分だけ控えを使う"""
-    key = period_key(now)
-    slides = float(_get(f"credit#slides#{key}").get("usd", {}).get("N", "0"))
-    cache = _get(f"credit#answers#{key}")
-    if cache and time.time() - float(cache.get("at", {}).get("N", "0")) < CACHE_SECONDS:
-        answers = float(cache.get("usd", {}).get("N", "0"))
-    else:
-        answers = _answers_usd(period_start(now))
-        if QUOTA_TABLE:
-            ddb.put_item(TableName=QUOTA_TABLE, Item={"pk": {"S": f"credit#answers#{key}"}, "usd": {"N": f"{answers:.6f}"},
-                                                      "at": {"N": str(time.time())}, "expires": _expires()})
-    return answers + slides
-
-
 def add_slides(usd, now=None):
     """スライド作成機能が Claude API で払った額を台帳に足す"""
     if QUOTA_TABLE and usd > 0:
@@ -107,11 +88,36 @@ def add_slides(usd, now=None):
                         ExpressionAttributeValues={":u": {"N": f"{usd:.6f}"}, ":e": _expires()})
 
 
-def switch_off(reason, now=None):
-    """クレジット切れ・キーの失効など待っても直らない失敗。その期の残りは Bedrock だけにする"""
-    if QUOTA_TABLE:
-        ddb.put_item(TableName=QUOTA_TABLE, Item={"pk": {"S": f"credit#off#{period_key(now)}"}, "reason": {"S": reason[:200]},
-                                                  "at": {"N": str(time.time())}, "expires": _expires()})
+_SEEN = {}  # クレジットの鍵 → (読んだ時刻, 止めた印があるか)
+
+
+def is_off(credit):
+    """このクレジットに止めた印があるか（agent/credit.py と同じ鍵）。入れ物の中で5分に1回だけ台帳を読む"""
+    if not QUOTA_TABLE:
+        return False
+    at, off = _SEEN.get(credit["key"], (-1e9, False))
+    if time.monotonic() - at < CACHE_SECONDS:
+        return off
+    try:
+        off = bool(_get(f"credit#off#{credit['key']}"))
+    except Exception as e:
+        print(json.dumps({"credit_meter": "unavailable", "reason": type(e).__name__}))
+        off = False
+    _SEEN[credit["key"]] = (time.monotonic(), off)
+    return off
+
+
+def switch_off(credit, reason):
+    """クレジット切れを受けたら、そのクレジットに止めた印を立てる（期限の1日後に表から消える）"""
+    _SEEN[credit["key"]] = (time.monotonic(), True)
+    if not QUOTA_TABLE:
+        return
+    expires = int(min(credit["expires_at"].timestamp(), time.time() + 70 * 86400) + 86400)
+    try:
+        ddb.put_item(TableName=QUOTA_TABLE, Item={"pk": {"S": f"credit#off#{credit['key']}"}, "reason": {"S": reason[:200]},
+                                                  "at": {"N": str(time.time())}, "expires": {"N": str(expires)}})
+    except Exception as e:
+        print(json.dumps({"credit_ledger": "switch_off_failed", "reason": type(e).__name__}))
 
 
 _KEY = {}
@@ -131,16 +137,8 @@ def key_ready():
 
 
 def route(now=None):
-    """この1本を Claude API（"api"）で作るか、Bedrock（"bedrock"）で作るか。理由も返す"""
+    """Harness の1本を Claude API（"api"）で作るか、Bedrock（"bedrock"）で作るか。理由も返す。
+    Claude API で止まったら Harness の側で Bedrock に切り替えて続きを書かせる（harness.run）"""
     if not KEY_ARN or not key_ready():
         return "bedrock", "no_api_key"
-    try:
-        if _get(f"credit#off#{period_key(now)}"):
-            return "bedrock", "switched_off"
-        used = spent(now)
-    except Exception as e:  # 台帳が読めないときは安全側（AWS 払い）に倒す
-        print(json.dumps({"credit_meter": "unavailable", "reason": type(e).__name__}))
-        return "bedrock", "meter_unavailable"
-    if used + JOB_ESTIMATE >= LIMIT:
-        return "bedrock", f"near_limit:{used:.2f}"
-    return "api", f"spent:{used:.2f}"
+    return "api", "api_key"

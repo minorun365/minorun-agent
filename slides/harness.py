@@ -1,7 +1,7 @@
 """スライド作成機能から AgentCore Harness（マネージドのエージェント）を呼ぶ（2026-11-21）。
 
 Harness の入れ物はスライド作成と同じコンテナで、エージェントがシェルとファイルの道具で書く→焼く→測る→画像を見て直す、を自分で回す。
-モデルは呼び出しごとに選ぶ。ふだんは Claude API（API キーは AgentCore Identity）、クレジットが尽きる手前からは Bedrock。
+モデルは呼び出しごとに選ぶ。API キー（AgentCore Identity）を作ってあれば Claude API、無ければ Bedrock。
 Claude API で失敗したら、同じセッションのまま Bedrock を指定して続きを書かせる（作業フォルダも会話もそのまま残る）。
 """
 
@@ -123,9 +123,9 @@ def run(job, text, system, route, progress=None):
                           "answer": answer[-200:]}, ensure_ascii=False))
         if not error or route != "api":
             break
-        # Claude API で止まった。待っても直らない失敗なら、その期は Bedrock に切り替える
+        # Claude API で止まった。続きは Bedrock で書かせる（API キーのクレジットは claude_credits の台帳と別に持つ）
         if PERMANENT.search(error):
-            credit.switch_off(error)
+            print(json.dumps({"job": job, "model_route": "disabled", "part": "harness", "error": error[:300]}))
         route = "bedrock"
         text = ("前の呼び出しはモデル側の都合で途中で止まりました。作業フォルダの今の状態を確かめて、"
                 "続きから仕上げてください。最後に finish を実行するところまでが作業です。")
