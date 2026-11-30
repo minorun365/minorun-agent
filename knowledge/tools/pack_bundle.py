@@ -20,6 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 AGENT = ROOT / "agent"
 OUT = AGENT / "pack.json"
+# 保存後の見張り（turn-flag の Lambda）も同じ版を読む。荷物は infra/lambda/turn-flag の外を読めないので写しを置く
+COPIES = (ROOT / "infra" / "lambda" / "turn-flag" / "pack.json",)
 PREFIX = "pack/agent/"
 
 
@@ -28,6 +30,7 @@ def values():
     os.environ.setdefault("AWS_REGION", "us-west-2")
     if str(AGENT) not in sys.path:
         sys.path.insert(0, str(AGENT))
+    import pack_text
     import prompt
     import research
     import topics
@@ -38,6 +41,8 @@ def values():
         "topics.SUMMARY": topics.SUMMARY,
         "topics.NEXT": topics.NEXT,
         "research.CHECK": research.CHECK,
+        # 保存後の見張りが仕分けに使う答える範囲（infra/lambda/turn-flag/turn_flag.py の _system()）
+        "turn_flag.SCOPE": pack_text.TURN_FLAG_SCOPE,
     }
 
 
@@ -50,18 +55,26 @@ def build():
     vals = values()
     old = current()
     if old and old.get("values") == vals:
-        return old, False
-    built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    data = {"built": built, "values": vals}
-    OUT.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
-    return data, True
+        data, changed = old, False
+    else:
+        built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        data, changed = {"built": built, "values": vals}, True
+        OUT.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+    for copy in COPIES:
+        if not copy.exists() or copy.read_bytes() != OUT.read_bytes():
+            copy.write_bytes(OUT.read_bytes())
+    return data, changed
+
+
+def copies_match():
+    return all(c.exists() and c.read_bytes() == OUT.read_bytes() for c in COPIES)
 
 
 def publish(bucket=None, client=None):
     """agent/pack.json を S3 へ置く。中身を先に置いてから目印（current.json）を書き換えるので、読む側は途中の状態を見ない"""
     data = current()
-    if not data or data.get("values") != values():
-        raise SystemExit("agent/pack.json がいまのコードと違います。先に build を流してください")
+    if not data or data.get("values") != values() or not copies_match():
+        raise SystemExit("agent/pack.json（か turn-flag の写し）がいまのコードと違います。先に build を流してください")
     body = OUT.read_bytes()
     if client is None:
         import boto3
@@ -84,11 +97,11 @@ if __name__ == "__main__":
         print(f"agent/pack.json を{'書き直しました' if changed else '据え置きました（中身が同じ）'}（built {data['built']}）")
     elif cmd == "check":
         data = current()
-        ok = bool(data) and data.get("values") == values()
-        print("agent/pack.json はいまのコードと同じです" if ok else "agent/pack.json がいまのコードと違います。build を流してください")
+        ok = bool(data) and data.get("values") == values() and copies_match()
+        print("agent/pack.json はいまのコードと同じです" if ok else "agent/pack.json（か turn-flag の写し）がいまのコードと違います。build を流してください")
         sys.exit(0 if ok else 1)
     elif cmd == "publish":
         bucket, pointer = publish()
-        print(f"s3://{bucket}/{pointer['key']} を置きました（built {pointer['built']}）。動いている Runtime は1分以内に使い始めます")
+        print(f"s3://{bucket}/{pointer['key']} を置きました（built {pointer['built']}）。動いている Runtime と保存後の見張りは1分以内に使い始めます")
     else:
         raise SystemExit(f"知らない指示です: {cmd}")

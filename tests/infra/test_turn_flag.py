@@ -90,6 +90,26 @@ class SlidesRequestTests(unittest.TestCase):
         decision = score.call_args.args[2]
         self.assertEqual((decision['flag'], decision['violation']), ('normal', 'none'))
 
+
+class PackScopeTests(unittest.TestCase):
+    """答える範囲（パックの TURN_FLAG_SCOPE）だけを S3 の版で差し替え、共通の決まりと配点はそのまま残す。"""
+    def setUp(self):
+        for k, v in dict(SOURCE='s3', VALUES={}, _checked=0.0, BUCKET='').items():
+            p = patch.object(m.pack, k, v); p.start(); self.addCleanup(p.stop)
+
+    def test_code_scope_is_used_without_newer_version(self):
+        self.assertEqual(m._system(), m.SYSTEM)
+
+    def test_newer_scope_replaces_only_the_head(self):
+        if not getattr(m, 'TURN_FLAG_SCOPE', ''):
+            self.skipTest('パックの範囲が無い（公開版）')
+        self.assertTrue(m.SYSTEM.startswith(m.TURN_FLAG_SCOPE), '配点の差し込みが範囲の節を書き換えている')
+        m.pack.VALUES['turn_flag.SCOPE'] = '新しい範囲\n'
+        got = m._system()
+        self.assertTrue(got.startswith('新しい範囲\n'))
+        self.assertEqual(got[len('新しい範囲\n'):], m.SYSTEM[len(m.TURN_FLAG_SCOPE):])
+
+
 if __name__=='__main__':unittest.main()
 
 

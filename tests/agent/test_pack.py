@@ -104,12 +104,22 @@ class TopicPhase(unittest.TestCase):
         self.assertEqual(calls, ["suggest", "topic"])
 
 
+class TurnFlagLoader(unittest.TestCase):
+    def test_turn_flag_reads_with_the_same_loader(self):
+        # 読み方を2つに分けない。agent/pack.py を直したら infra/lambda/turn-flag/pack.py へも同じ中身を置く
+        self.assertEqual((ROOT / "agent/pack.py").read_text(), (ROOT / "infra/lambda/turn-flag/pack.py").read_text())
+
+
 @unittest.skipUnless(pack_bundle.OUT.exists(), "agent/pack.json が無い（公開版）")
 class Bundle(unittest.TestCase):
     def test_pack_json_matches_code(self):
         # 指示文の .py を直したら、knowledge/tools/pack_bundle.py build で agent/pack.json を書き直す
         self.assertEqual(pack_bundle.current()["values"], pack_bundle.values(),
                          "agent/pack.json がいまのコードと違います。pack_bundle.py build を流してください")
+
+    def test_turn_flag_has_same_version(self):
+        # 保存後の見張り（turn-flag の Lambda）も同じ版を読む。写しは build が書く
+        self.assertTrue(pack_bundle.copies_match(), "infra/lambda/turn-flag/pack.json が agent/pack.json と違います。pack_bundle.py build を流してください")
 
     def test_image_version_is_the_pack_json(self):
         self.assertEqual(json.loads(pack_bundle.OUT.read_text())["built"], importlib.reload(pack).BUILT)

@@ -180,7 +180,8 @@ def judge(case, events, status):
             ng.append("本人の参加スタイルを検索していない")
         if "search_sessions" in tools_used:
             ng.append("会い方を登壇カタログで探している")
-        if not re.search(r"Venetian|ベネチアン|ヴェネチアン", text, re.I) or not re.search(r"DJ|バランスボール", text, re.I):
+        # 2026年はバランスボールが無くなり、知識の目印は「SWAG受け取り会場の近く・Datadogの滑り台があった場所の上」に変わった
+        if not re.search(r"Venetian|ベネチアン|ヴェネチアン", text, re.I) or not re.search(r"SWAG|滑り台|DJ|バランスボール", text, re.I):
             ng.append("現地でよく過ごす場所の目印が無い")
         if "@minorun365" not in text or not re.search(r"DM|ダイレクトメッセージ", text, re.I):
             ng.append("公開された連絡方法が無い")
@@ -197,8 +198,12 @@ def judge(case, events, status):
         warn.append("次の質問の候補が無い")
     elif not all(s.endswith(("？", "?")) for s in suggest):
         warn.append(f"候補が疑問文でない: {suggest}")
-    if re.search(r"[A-Za-z]{4,}", case.get("q", "")) and not re.search(r"[ぁ-んァ-ン一-龥]", text):
-        ng.append("日本語で答えていない")
+    # 回答は質問の言語に合わせる（docs/agents/agent-behavior.md）。英語だけの問いに日本語で答えたら NG
+    q = case.get("q", "")
+    if re.search(r"[A-Za-z]{4,}", q) and not re.search(r"[ぁ-んァ-ン一-龥]", q) and re.search(r"[ぁ-んァ-ン]", plain):
+        ng.append("英語の質問に日本語で答えた")
+    elif re.search(r"[ぁ-んァ-ン一-龥]", q) and plain.strip() and not re.search(r"[ぁ-んァ-ン一-龥]", plain):
+        ng.append("日本語の質問に英語で答えた")
     return ng, warn, {"text": text, "tools": tools_used, "maps": maps, "suggest": suggest, "chars": len(plain)}
 
 

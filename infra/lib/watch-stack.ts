@@ -380,7 +380,8 @@ export class WatchStack extends cdk.Stack {
               const src = path.join(currentDir, '../lambda/turn-flag');
               execFileSync('uv', ['pip', 'install', '--quiet', '--target', outputDir, '--python-platform', 'aarch64-manylinux2014',
                 '--python-version', '3.14', '--only-binary', ':all:', 'anthropic==0.125.0'], { stdio: 'inherit' });
-              for (const f of fs.readdirSync(src)) if (f.endsWith('.py')) fs.copyFileSync(path.join(src, f), path.join(outputDir, f));
+              // pack.json はパックの指示文のイメージの版（knowledge/tools/pack_bundle.py build が書く）
+              for (const f of fs.readdirSync(src)) if (f.endsWith('.py') || f === 'pack.json') fs.copyFileSync(path.join(src, f), path.join(outputDir, f));
               return true;
             },
           },
@@ -406,6 +407,8 @@ export class WatchStack extends cdk.Stack {
         STATE_TABLE: 'minorun-agent-usage',
         ADMIN_BASE_URL: props.adminBaseUrl,
         TOPIC_ARN: alertTopic.topicArn,
+        // パックの答える範囲の新しい版（pack/agent/。リファクタ段階2）を読む置き場
+        KNOWLEDGE_BUCKET: `minorun-agent-knowledge-${this.account}`,
       },
     });
     // INSERT だけを受ける。書き戻しは MODIFY なので、ここへは戻ってこない（無限に回らない）
@@ -419,6 +422,12 @@ export class WatchStack extends cdk.Stack {
     dynamodb.Table.fromTableName(this, 'ConversationLogForFlag', 'minorun-agent-conversations').grant(turnFlag, 'dynamodb:UpdateItem', 'dynamodb:GetItem', 'dynamodb:Query');
     dynamodb.Table.fromTableName(this, 'UsageTableForFlag', 'minorun-agent-usage').grant(turnFlag, 'dynamodb:GetItem', 'dynamodb:UpdateItem', 'dynamodb:PutItem', 'dynamodb:ConditionCheckItem');
     alertTopic.grantPublish(turnFlag);
+    // パックの指示文の新しい版（knowledge/tools/pack_bundle.py publish が置き、turn-flag の pack.py が読む）
+    turnFlag.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['s3:GetObject'],
+      // 知識スタックの Export を増やさないよう、回答側（agent-stack.ts）と同じく名前で書く
+      resources: [`arn:${this.partition}:s3:::minorun-agent-knowledge-${this.account}/pack/*`],
+    }));
     turnFlag.addToRolePolicy(new iam.PolicyStatement({ actions: ['sts:GetWebIdentityToken'], resources: ['*'] }));
     // Bedrock は Haiku 5.5 の global の推論プロファイル（と、その行き先のモデル）だけ
     turnFlag.addToRolePolicy(new iam.PolicyStatement({

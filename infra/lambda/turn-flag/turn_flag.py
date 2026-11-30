@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 import boto3
 
 import claude_credits
+import pack  # S3 の版の指示文（リファクタ段階2。agent/pack.py と同じ中身）
 
 MODEL = os.environ["MODEL_ID"]
 TABLE = os.environ["LOG_TABLE"]
@@ -36,6 +37,18 @@ sns = boto3.client("sns")
 SYSTEM = (Path(__file__).with_name("system.local.txt").read_text().strip() if Path(__file__).with_name("system.local.txt").exists() else "")
 
 
+def _system():
+    """パックの答える範囲（turn_flag.SCOPE）が S3 の版で新しくなっていれば、その範囲で組み直した指示を返す。
+    差し替えるのは先頭の範囲の節だけで、共通の決まりと配点はこの Lambda の中のまま。
+    S3 に新しい版が無い・読めない・範囲がコードと同じなら SYSTEM をそのまま使う。"""
+    pack.refresh()
+    scope = globals().get("TURN_FLAG_SCOPE") or ""
+    new = pack.value("turn_flag.SCOPE", scope)
+    if scope and new and new != scope and SYSTEM.startswith(scope):
+        return new + SYSTEM[len(scope):]
+    return SYSTEM
+
+
 def classify(question, answer):
     if not SYSTEM:
         raise RuntimeError("system.local.txt を設定してください")
@@ -45,6 +58,7 @@ def classify(question, answer):
 
 def _ask(text):
     """Claude API を期限の近いクレジットから呼び、使えないとき（全部断られた・混雑・通信の失敗）は同じ依頼を Bedrock で聞く。"""
+    system = _system()
     while not API["off"] and time.time() >= API["busy_until"]:
         c = claude_credits.pick()
         if c is None:
@@ -57,7 +71,7 @@ def _ask(text):
                     credentials=claude_credits.credentials(c), max_retries=0,
                     timeout=httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0))
             msg = API["clients"][c["key"]].messages.create(
-                model=API_MODEL, system=SYSTEM, max_tokens=2000,
+                model=API_MODEL, system=system, max_tokens=2000,
                 messages=[{"role": "user", "content": text}], output_config={"effort": "low"})
             return "".join(b.text for b in msg.content if b.type == "text")
         except Exception as e:
@@ -69,7 +83,7 @@ def _ask(text):
             API["busy_until"] = time.time() + 60
             claude_credits.log("busy", c, reason=type(e).__name__, detail=str(e)[:300])
     res = bedrock.converse(
-        modelId=MODEL, system=[{"text": SYSTEM}],
+        modelId=MODEL, system=[{"text": system}],
         messages=[{"role": "user", "content": [{"text": text}]}],
         # 考える分にもトークンを使うので、上限は本文より十分大きくする（少ないと本文が空で返る）
         inferenceConfig={"maxTokens": 2000},
