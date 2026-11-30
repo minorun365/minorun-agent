@@ -3,6 +3,8 @@ from pathlib import Path
 
 from datetime import datetime, timedelta, timezone
 
+import pack
+
 # 人柄・答える範囲・長さの見本はパック（packs/<PACK>/prompts/pack_text.py の写し agent/pack_text.py）が持つ。
 # それ以外の節（添付画像・根拠の照合・道具の使い方・答え方・送る前の確認）は上書きできない共通の決まりとしてここに置く
 BASE = (Path(__file__).with_name("base.local.txt").read_text().strip() if Path(__file__).with_name("base.local.txt").exists() else "")
@@ -20,10 +22,14 @@ FLYING_RECAP = (
 )
 
 
+# 期間限定の催しの一覧（[文, 期限の ISO 時刻]）。S3 のパックの版で差し替えられる（agent/pack.py の "prompt.promos"）
+PROMOS = [[FLYING_RECAP, FLYING_RECAP_END.isoformat()]]
+
+
 def promos(now=None):
     """期限内の期間限定の催し。期限を過ぎたら空にする（デプロイし直さなくても消える）。"""
     now = now or datetime.now(timezone.utc)
-    return [FLYING_RECAP] if now < FLYING_RECAP_END else []
+    return [text for text, end in pack.value("prompt.promos", PROMOS) if now < datetime.fromisoformat(end)]
 
 
 def dynamic(shelf, current, memories=None, now=None):

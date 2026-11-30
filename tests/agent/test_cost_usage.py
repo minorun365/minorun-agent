@@ -31,7 +31,7 @@ class Usage(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(topics, 'NEXT', 'test suggestion configuration'), mock.patch.object(topics._bedrock, 'converse', return_value={
                     'usage': {'inputTokens': 1000, 'outputTokens': 100},
                     'output': {'message': {'content': [{'text': 'ok'}]}}}):
-                await asyncio.to_thread(topics._ask, topics.NEXT, 'q')
+                await asyncio.to_thread(topics._ask, topics.NEXT, 'q', 300, 'suggest')
         finally:
             usage.CURRENT.reset(token)
         result = ledger.snapshot(0)

@@ -11,6 +11,7 @@ import secrets
 
 import boto3
 import fallback
+import pack
 import usage
 
 from settings import MODEL_AUX, MODEL_AUX_API, REGION
@@ -26,11 +27,11 @@ def _json_ok(text):
         return False
 
 
-def _ask(system, text, max_tokens=800):
+def _ask(system, text, max_tokens, phase):
     # 考える分にもトークンを使うので、上限は本文の長さより十分大きくする（少ないと本文が空で返る）
     max_tokens = max(max_tokens, 2000)
     ledger = usage.CURRENT.get()
-    phase = "topic" if system == JUDGE else "suggest" if system == NEXT else "summary" if system == SUMMARY else "research_check"
+    # phase（topic・summary・suggest・research_check）は呼ぶ側が渡す。指示文は S3 の版で替わり、公開版では空にもなるので、文の一致では見分けない
     if ledger:
         ledger.begin()
     # Claude API（Max プランの API クレジット）を先に使い、使えなければ Bedrock で聞く
@@ -63,7 +64,7 @@ def judge(current, shelf, question):
     listing = "\n".join(f"{i}: {s['heading']}" for i, s in enumerate(shelf)) or "（なし）"
     text = f"いまの話題: {current or '（なし。会話の最初の質問）'}\nこれまでの話題:\n{listing}\n新しい質問: {question}"
     try:
-        raw = _ask(JUDGE, text, 400)
+        raw = _ask(pack.value("topics.JUDGE", JUDGE), text, 400, "topic")
         data = next(json.loads(m) for m in reversed(re.findall(r"\{[^{}]*\}", raw)) if _json_ok(m))
         if data.get("decision") not in ("same", "new", "back"):
             raise ValueError(raw)
@@ -96,7 +97,7 @@ SUMMARY = (Path(__file__).with_name("summary.local.txt").read_text().strip() if 
 
 def summarize(heading, transcript):
     try:
-        return _ask(SUMMARY, f"話題: {heading}\n\n{transcript}", 1200).strip()
+        return _ask(pack.value("topics.SUMMARY", SUMMARY), f"話題: {heading}\n\n{transcript}", 1200, "summary").strip()
     except Exception as e:
         print(json.dumps({"topic_summary_error": type(e).__name__}))
         return transcript[-300:]
@@ -125,7 +126,7 @@ def suggest_next(current, shelf, question, answer="", lang="ja"):
         # 英語の画面：候補も英語の短い問いにする（日本語の24字の代わりに60字まで）
         text += "\n利用者は英語の画面を使っている。3つとも自然な英語の短い質問（1つ60字以内）で書く。"
     try:
-        raw = _ask(NEXT, text, 300)
+        raw = _ask(pack.value("topics.NEXT", NEXT), text, 300, "suggest")
         # 言い直して配列を2つ続けて返すことがあるので、最後に読める配列（言い直した方）を使う
         items = next(json.loads(m) for m in reversed(re.findall(r"\[[^\[\]]*\]", raw)) if _json_ok(m))
         items = [re.sub(r"\s+", " ", str(i)).strip() for i in items if str(i).strip()]

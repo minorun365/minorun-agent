@@ -274,7 +274,7 @@ class AuxAsk(_Base, unittest.TestCase):
         try:
             with mock.patch.object(fallback, "ask_text", return_value=("ok", {"inputTokens": 1000, "outputTokens": 100})), \
                  mock.patch.object(topics._bedrock, "converse") as converse:
-                self.assertEqual(topics._ask(topics.NEXT, "q"), "ok")
+                self.assertEqual(topics._ask(topics.NEXT, "q", 300, "suggest"), "ok")
                 converse.assert_not_called()
         finally:
             usage.CURRENT.reset(token)

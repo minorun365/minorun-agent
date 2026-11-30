@@ -38,6 +38,7 @@ import attachments
 import catalog
 import fallback
 import link_preview
+import pack
 import prebaked
 import prompt
 import research
@@ -122,7 +123,8 @@ class ToolLimit(HookProvider):
 
 def _system(shelf, current, memories=None):
     # 先頭を毎問変えると、その後ろの会話キャッシュも無効になる。
-    return [{"text": prompt.BASE}, {"cachePoint": {"type": "default"}}]
+    # 指示文は S3 のパックの版が新しければそちら（agent/pack.py）。会話の入れ物を作るときに決まり、その会話の間は変わらない
+    return [{"text": pack.value("prompt.BASE", prompt.BASE)}, {"cachePoint": {"type": "default"}}]
 
 
 def _question_prompt(conv, question, memories):
@@ -200,7 +202,7 @@ CONVERSATIONS: dict[str, Conversation] = {}
 
 def _warm_up():
     """会話ごとに新しい入れ物が立つので、最初の質問が来る前にツールの接続と控えの読み込みを済ませる。"""
-    for name, step in (("mcp", tools.mcp), ("catalog", catalog.snapshot), ("prebaked", prebaked.refresh),
+    for name, step in (("mcp", tools.mcp), ("catalog", catalog.snapshot), ("prebaked", prebaked.refresh), ("pack", pack.refresh),
                        ("claude_api", lambda: fallback.warm_up(MODEL_AUX_API))):
         try:
             step()
@@ -449,6 +451,8 @@ async def invoke(payload, context):
             yield {"type": "done"}
             return
 
+    # 新しい会話の指示文を S3 のパックの新しい版で組めるよう、会話を取り出す前に確かめる（1分に1回まで）
+    await asyncio.to_thread(pack.refresh)
     conv = _conversation(actor, session, anon)
     await asyncio.to_thread(conv.lock.acquire)
     handed_off = False

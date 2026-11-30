@@ -4,6 +4,8 @@ import hashlib
 import threading
 from pathlib import Path
 
+import pack
+
 from strands.models.anthropic import AnthropicModel
 from strands.models.bedrock import BedrockModel
 
@@ -52,7 +54,8 @@ class Ledger:
             self.condition.wait_for(lambda: self.pending == 0, timeout=timeout)
             calls = list(self.calls)
             complete = self.pending == 0 and (bool(calls) or self.prebaked) and all("usd" in c for c in calls)
-            return {"schema": 1, "code_revision": REVISION, "pricing_date": "2026-10-26",
+            # 指示文を S3 のパックの版で答えたかと、その版（agent/pack.py）。code_revision はイメージの .py だけを表すので別に残す
+            return {"schema": 1, "code_revision": REVISION, "pack": {"source": pack.SOURCE, "built": pack.BUILT}, "pricing_date": "2026-10-26",
                     "scope": "runtime_model_calls", "complete": complete, "pending_calls": self.pending,
                     "known_usd": sum(c.get("usd", 0) for c in calls),
                     "usd": sum(c["usd"] for c in calls) if complete else None,

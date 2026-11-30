@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import logging
 
+import pack
 import topics
 
 SEARCH_TOOLS = frozenset({
@@ -33,10 +34,10 @@ CHECK = (Path(__file__).with_name("check.local.txt").read_text().strip() if Path
 
 def needed(question, answer, history, tools_used, audit=None):
     try:
-        raw = topics._ask(CHECK, json.dumps({
+        raw = topics._ask(pack.value("research.CHECK", CHECK), json.dumps({
             "question": question, "answer": answer,
             "history": history, "tools_used": tools_used,
-        }, ensure_ascii=False))
+        }, ensure_ascii=False), 800, "research_check")
         data = json.loads(raw)
         if type(data.get("needed")) is not bool:
             raise ValueError("invalid research decision")
