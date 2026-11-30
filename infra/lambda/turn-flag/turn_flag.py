@@ -32,6 +32,7 @@ API = {"clients": {}, "busy_until": 0.0,
 ddb = boto3.client("dynamodb")
 sns = boto3.client("sns")
 
+# このアプリの目的と答える範囲はパック（packs/<PACK>/prompts/pack_text.py の写し pack_text.py）。残りは共通の仕分けの決まり
 SYSTEM = (Path(__file__).with_name("system.local.txt").read_text().strip() if Path(__file__).with_name("system.local.txt").exists() else "")
 
 

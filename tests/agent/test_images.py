@@ -20,7 +20,7 @@ class AnswerImages(unittest.TestCase):
         return getattr(tools.show_map, '_tool_func', tools.show_map)(image_id)
 
     def test_every_image_has_matching_deployed_file_and_metadata(self):
-        canonical_path = ROOT / 'knowledge/assets/maps/index.json'
+        canonical_path = ROOT / 'packs/minorun/data/maps/index.json'
         if canonical_path.is_file():
             canonical = json.loads(canonical_path.read_text())
             self.assertEqual(canonical['images'], tools.MAPS)
@@ -35,7 +35,7 @@ class AnswerImages(unittest.TestCase):
                 # 原本では全配信素材を検査。公開版は知識由来の画像を別途用意する。
                 if canonical_path.is_file() or m['id'] == 'architecture':
                     self.assertTrue(public.is_file())
-                original = ROOT / 'knowledge/assets/maps' / m['file']
+                original = ROOT / 'packs/minorun/data/maps' / m['file']
                 if original.is_file():
                     self.assertEqual(original.read_bytes(), public.read_bytes())
                 self.assertIn(m['id'], tools.show_map.tool_spec['description'])

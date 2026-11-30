@@ -4,6 +4,8 @@ import datetime
 import os
 from zoneinfo import ZoneInfo
 
+EVENT_START, EVENT_DAYS, EVENT_TZ = "2026-11-30", 5, "America/Los_Angeles"  # 会期と現地の時間帯
+
 REGION = os.environ.get("AWS_REGION", "us-west-2")
 MODEL_MAIN = os.environ.get("MODEL_MAIN", "global.anthropic.claude-sonnet-5-5")
 # 回答は Claude API のこのモデルを先に使う（使えないときは MODEL_MAIN の Bedrock。agent/fallback.py）
@@ -23,8 +25,9 @@ UPLOAD_BUCKET = os.environ.get("UPLOAD_BUCKET", "")
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
 # 会期前後も使うため、夏時間の切り替えを日付から判定する。
-LAS_VEGAS = ZoneInfo("America/Los_Angeles")
-CONFERENCE_DAYS = [datetime.date(2026, 11, 30) + datetime.timedelta(days=i) for i in range(5)]
+# 会期と現地の時間帯はパック（packs/<PACK>/prompts/pack_text.py の写し）
+LAS_VEGAS = ZoneInfo(EVENT_TZ)
+CONFERENCE_DAYS = [datetime.date.fromisoformat(EVENT_START) + datetime.timedelta(days=i) for i in range(EVENT_DAYS)]
 
 # 1回の質問でツールを呼べる回数の上限（無限に調べ続けないように）
 MAX_TOOL_CALLS = 8

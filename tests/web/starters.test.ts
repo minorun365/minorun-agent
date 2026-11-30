@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STARTERS, TOPIC_GROUPS } from '../../web/src/starters.ts';
-import topics from '../../knowledge/topics.json';
+import topics from '../../packs/minorun/knowledge/topics.json';
 
 test('候補は550問以上あり、重複しない', () => {
   assert.ok(STARTERS.length >= 550, `${STARTERS.length}問しかない`);

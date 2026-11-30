@@ -1,6 +1,6 @@
 """用意した質問の事前回答。質問が完全に一致したら、モデルを呼ばずに作っておいた回答を流す。
 
-正本は knowledge/prebaked/<topic>.json（Claude Code が知識のまとめを読んで書く）。
+正本は packs/minorun/knowledge/prebaked/<topic>.json（Claude Code が知識のまとめを読んで書く）。
 knowledge/tools/prebaked.py build が、知識の指紋が今と一致する話題だけをこのフォルダの prebaked.json へ写す。
 同じ中身を knowledge/tools/prebaked.py publish が S3 へ置く。イメージに入った版と S3 の版のうち、作った時刻（built）が
 新しい方を使うので、回答を直すだけなら Runtime を出し直さなくてよい。S3 を読めないときはイメージの版で答え続ける。

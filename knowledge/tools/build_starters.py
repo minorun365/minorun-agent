@@ -1,11 +1,11 @@
-"""画面が最初に出す質問の例（knowledge/starters.json）を、ナレッジベースの中身から作り直す。
+"""画面が最初に出す質問の例（packs/minorun/knowledge/starters.json）を、ナレッジベースの中身から作り直す。
 
 話題ごとに事実の指紋（全文のハッシュ）を持ち、事実が増えた・変わった話題だけを Haiku 5.5 で作り直す。
 材料は新しく取り込んだ事実を優先する（取得日の新しい順に30件＋残りから10件をランダム）ので、
 拡充した分がそのまま質問の例に出る。変わっていない話題は Bedrock を呼ばない。
 ナレッジベースに入る事実は build_kb.py と同じものを使う（load() を共有）。
 画面（web/src/starters.ts）はこのファイルをビルド時に読み込み、毎回別々の話題から3つ選ぶ。
-質問を作るのは Claude Code（2026-11-22 から）。1回目は話題ごとの頼みごとを knowledge/work/starters/ に書き出し、答えを書いてから
+質問を作るのは Claude Code（2026-11-22 から）。1回目は話題ごとの頼みごとを packs/minorun/knowledge/work/starters/ に書き出し、答えを書いてから
 同じコマンドをもう一度流すと取り込む（tools/handoff.py）。--bedrock を付けると、これまでどおり Bedrock の Haiku 5.5 に聞く。
 使い方: uv run --with boto3 python knowledge/tools/build_starters.py [--force] [話題...] [--bedrock（AWS_PROFILE=sandbox で）]
 """

@@ -35,6 +35,11 @@ def rebuilt(body, pages):
     for name, rx in PARTS.items():
         new = rx.search(page).group(0)
         body = rx.sub(lambda _: new, body, count=1)
+    # Xでシェアの文は <header> にあるので、ページの題と URL から作り直して差し替える
+    title, url = re.search(r"<h1>([\s\S]*?)</h1>", body), re.search(r'<meta property="og:url" content="([^"]+)">', body)
+    if title and url:
+        share = handler.viewer_texts(html.unescape(title.group(1)), html.unescape(url.group(1)), sources)["share"]
+        body = re.sub(r'(<a class="share" href=")[^"]*(")', lambda m: m.group(1) + share + m.group(2), body, count=1)
     return body
 
 

@@ -1,4 +1,4 @@
-"""用意した質問の事前回答（knowledge/prebaked/<topic>.json）の検査と、エージェントへの写し。
+"""用意した質問の事前回答（packs/minorun/knowledge/prebaked/<topic>.json）の検査と、エージェントへの写し。
 
   python3 knowledge/tools/prebaked.py check [topic ...] [--stamp]   形式・長さ・出典を検査（--stamp で事実の指紋を記録）
   python3 knowledge/tools/prebaked.py stale                          知識が変わって作り直しが要る話題を出す
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-KNOW = ROOT / "knowledge"
+KNOW = ROOT / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中
 DIR = KNOW / "prebaked"
 OUT = ROOT / "agent" / "prebaked.json"
 TOOLS = {"search_2026", "search_past"}

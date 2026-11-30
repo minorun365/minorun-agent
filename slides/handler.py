@@ -383,16 +383,16 @@ def viewer_texts(title, viewer, sources):
                              f'<span>{html.escape(urllib.parse.urlparse(u).netloc)} ↗</span></a>')
     site = f'<a href="{SITE}/">みのるんエージェント</a>'
     if KIND["value"] == "topic":
-        made, verb = "調べてまとめた", "調べて"
+        made, line = "調べてまとめた", "「{t}」を調べてもらったよ！"
         src = "".join(pill(u, "出典") for u in sources)
         note = f"{site}がナレッジベースとWebで調べて自動で作ったスライドです。<br>内容は出典で確かめてください。"
     else:
-        made, verb = "記事から作った", "記事を渡して"
+        made, line = "記事から作った", "記事「{t}」をスライドにしてもらったよ！"
         src = pill(sources[0], "元の記事を読む")
         note = f"{site}がこの記事から自動で作ったスライドです。<br>内容は元の記事で確かめてください。"
     footer = (f'<p class="src">{src}</p>' if src else "") + f'<p class="note">{note}</p>'
     share = "https://x.com/intent/post?text=" + urllib.parse.quote(
-        f"#みのるんエージェント に{verb}「{title}」のスライドを作ってもらったよ！\n{viewer}")
+        f"#みのるんエージェント に{line.format(t=title)}みんなも使ってみてね。\n{viewer}")
     return {"made": made, "share": html.escape(share), "footer": footer}
 
 

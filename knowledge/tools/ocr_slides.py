@@ -7,7 +7,7 @@ Haiku 5.5 に見せ、文字・図・表・写真の様子を日本語で書き�
 ブラウザでスライド画像を保存した場合や、保存したPDFを画像化した場合は --local-only を付ける。
 画像は sources/cache/<id>.slides/slide-01.jpg などページ順でソートできる名前にする。
 --local-only は元資料と画像の枚数が一致した場合だけ処理し、外部画像を取得しない。
-書き起こすのは Claude Code（2026-11-22 から）。1回目は画像を knowledge/work/ocr/<id>/ に保存し、10枚ずつの頼みごとを書き出す。
+書き起こすのは Claude Code（2026-11-22 から）。1回目は画像を packs/minorun/knowledge/work/ocr/<id>/ に保存し、10枚ずつの頼みごとを書き出す。
 答えを書いてから同じコマンドをもう一度流すと取り込む（tools/handoff.py）。--bedrock を付けると、これまでどおり Bedrock の Haiku 5.5 に見せる。
 """
 import concurrent.futures as cf, json, re, shutil, sys
@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import handoff
 import speakerdeck
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 CACHE = ROOT / "sources" / "cache"
 MODEL = "global.anthropic.claude-haiku-5-5"
 BATCH, MAX_SLIDES = 5, 120

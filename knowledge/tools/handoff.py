@@ -1,16 +1,16 @@
 """ナレッジの道具が、読んで書く仕事を Claude Code に頼むための受け渡し（2026-11-22 から既定）。
 
-道具は Bedrock を呼ばず、頼みごとを knowledge/work/<道具>/<名前>.md に書き出して、その件を「頼みごと」として飛ばす。
+道具は Bedrock を呼ばず、頼みごとを packs/minorun/knowledge/work/<道具>/<名前>.md に書き出して、その件を「頼みごと」として飛ばす。
 道具を流している Claude Code のセッションが頼みごとを読み（画像は Read で開く）、答えを同じ名前の .answer.json か
 .answer.txt に書く。同じコマンドをもう一度流すと、道具が答えを取り込んで、これまでと同じ検査と書き出しをする。
-取り込んだ頼みごとと答えは消す（knowledge/work は git に入れない）。
+取り込んだ頼みごとと答えは消す（packs/minorun/knowledge/work は git に入れない）。
 --bedrock を付けると、これまでどおり道具が Bedrock に聞く（Claude Code の無い環境で流すとき）。
 """
 
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 WORK = ROOT / "work"
 
 
@@ -59,7 +59,7 @@ def report(tool, pending):
     """頼みごとが残っていれば、Claude Code への案内を出す"""
     if not pending:
         return
-    print(f"\nClaude Code への頼みごと {len(pending)} 件（knowledge/work/{tool}/）。"
+    print(f"\nClaude Code への頼みごと {len(pending)} 件（packs/minorun/knowledge/work/{tool}/）。"
           "それぞれの .md を読んで答えを書いたら、同じコマンドをもう一度流すと取り込みます:")
     for p in sorted(pending):
         print(f"  {p}")

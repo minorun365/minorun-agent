@@ -15,7 +15,7 @@ import collections, json, shutil
 from curation import curate
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 TOPICS = json.loads((ROOT / "topics.json").read_text())
 OUT = ROOT / "dist" / "kb"
 KIND = {"official": "提供元・主催者・調査機関の公式情報", "community": "参加者のブログ・登壇資料",

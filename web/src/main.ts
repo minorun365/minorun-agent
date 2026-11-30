@@ -2,6 +2,7 @@
 // みのるんエージェントの画面（ステージ型）。配置の計算 layout() は試作の stage.js から移植した。
 // 返事は /api/chat の SSE を読む。出来事の形は agent/app.py の冒頭に書いてある。
 
+import { CLOCKS, DAILY_LIMIT_TEXT, GREET_EN } from './pack-text';
 import './surprises.css';
 import { ChatTransport, TransportError as Refused, type Incident } from './transport';
 import { characterGift, previewGift, type LinkPreview } from './link-preview';
@@ -65,7 +66,7 @@ if (EN) {
   document.documentElement.lang = 'en';
   document.title = 'Minorun Agent';
   $('.top b').textContent = 'Minorun Agent';
-  greet.innerHTML = "Hi, I'm Minorun!<br>Ask me anything about AWS re:Invent 2026.";
+  greet.innerHTML = GREET_EN;
   notice.textContent = "Please don't send personal or confidential information.";
   q.placeholder = 'Ask me anything'; q.setAttribute('aria-label', 'Question');
   const mark = replyTo.querySelector('svg')!.outerHTML;
@@ -126,7 +127,7 @@ addEventListener('scroll', fitViewport, { passive: true });
 
 // ---- 時計（ラスベガス・日本） ----
 const fmt = (tz: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
-const tick = () => { $('#clocks').innerHTML = `<span><i>${tr('ラスベガス', 'Las Vegas')}</i>${fmt('America/Los_Angeles')}</span><span><i>${tr('日本', 'Japan')}</i>${fmt('Asia/Tokyo')}</span>`; };
+const tick = () => { $('#clocks').innerHTML = CLOCKS.map(k => `<span><i>${tr(k.ja, k.en)}</i>${fmt(k.tz)}</span>`).join(''); };
 tick(); setInterval(tick, 15000);
 
 // ---- 配置：上端の見出しから下の操作部までの「空き」を測り、その中にキャラ・雲・吹き出しを収める ----
@@ -640,7 +641,7 @@ async function* chat(body: Record<string, unknown>): AsyncGenerator<AgentEvent> 
   } finally { reader.releaseLock(); }
 }
 
-const DAILY_LIMIT = tr('今日はたくさんお話ししたので、続きは明日にしましょう。日本時間0時（ラスベガス7時）に、またお話しできるようにしておきますね。', "We've talked a lot today, so let's continue tomorrow. I'll be ready again at midnight Japan time (7 a.m. in Las Vegas).");
+const DAILY_LIMIT = tr(DAILY_LIMIT_TEXT.ja, DAILY_LIMIT_TEXT.en);
 // この会話で話した話題（エージェントが付ける見出し）。上限に達したときのシェア文に使う
 const topicsSeen: string[] = [];
 const DAILY_LIMIT_GUEST = DAILY_LIMIT + tr('\n\n右上のアイコンから Google でログインすると、もっとお話しできるようになります。', '\n\nLog in with Google from the icon at the top right to keep talking more.');

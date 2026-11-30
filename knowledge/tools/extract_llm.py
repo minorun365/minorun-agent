@@ -9,7 +9,7 @@
 - kag：KAG の公開情報（sources/kag/index.jsonl。tools/fetch_kag.py が作る）→ sources/kag/<id>.json
   記事の年と違う年を扱う事実（2026年の準備資料にある「去年はこうだった」など）は year_overrides.json へ足す
 本文は <id>.ocr.txt（画像の書き起こし）があればそれを、無ければ <id>.txt を使う。作り直すときは --force。
-書き起こすのは Claude Code（2026-11-22 から）。1回目は頼みごとを knowledge/work/extract/ に書き出し、答えを書いてから同じコマンドを
+書き起こすのは Claude Code（2026-11-22 から）。1回目は頼みごとを packs/minorun/knowledge/work/extract/ に書き出し、答えを書いてから同じコマンドを
 もう一度流すと取り込む（tools/handoff.py）。--bedrock を付けると、これまでどおり Bedrock の Sonnet 5.5 に聞く。
 使い方: uv run --with boto3 python tools/extract_llm.py own|decks|articles|kag [id...] [--since 2024-01-01] [--force] [--bedrock（AWS_PROFILE=sandbox で）]
 """
@@ -20,7 +20,7 @@ import boto3
 
 import handoff
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 CACHE = ROOT / "sources" / "cache"
 TOPICS = json.loads((ROOT / "topics.json").read_text())
 OVERRIDES = ROOT / "tools" / "year_overrides.json"

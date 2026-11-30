@@ -7,7 +7,7 @@
 import json, re, sys, time, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 OUT = ROOT / "sources" / "candidates.jsonl"
 UA = {"User-Agent": "Mozilla/5.0 (minorun-agent knowledge collector)"}
 

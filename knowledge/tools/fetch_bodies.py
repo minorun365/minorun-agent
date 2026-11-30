@@ -7,7 +7,7 @@ cache は他人の記事の全文なので git に入れない（.gitignore 済�
 import hashlib, html, json, re, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 CAND = ROOT / "sources" / "candidates.jsonl"
 CACHE = ROOT / "sources" / "cache"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130 Safari/537.36"}

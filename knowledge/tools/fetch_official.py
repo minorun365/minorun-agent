@@ -7,7 +7,7 @@
 import datetime, hashlib, json, re, sys, urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 sys.path.insert(0, str(ROOT / "tools"))
 import fetch_bodies as fb  # noqa: E402
 

@@ -18,7 +18,7 @@ const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const knowledgeDir = path.join(currentDir, '../../knowledge');
 
 // 知識の置き場：S3（kb/ はナレッジベースの元、sessions/ はセッションカタログの控え）と Managed KB。
-// kb/ の中身は knowledge/dist/kb（`python3 knowledge/tools/build_kb.py` で作る）をそのまま写す。
+// kb/ の中身は packs/<PACK>/knowledge/dist/kb（`python3 knowledge/tools/build_kb.py` で作る）をそのまま写す。
 // 取り込みの開始と検索の確かめは infra/scripts/knowledge.py で行う。
 export class KnowledgeStack extends cdk.Stack {
   readonly bucket: s3.Bucket;
@@ -38,7 +38,7 @@ export class KnowledgeStack extends cdk.Stack {
     });
 
     new s3deploy.BucketDeployment(this, 'DeployKb', {
-      sources: [s3deploy.Source.asset(path.join(knowledgeDir, 'dist/kb'))],
+      sources: [s3deploy.Source.asset(path.join(currentDir, '../../packs', process.env.PACK ?? 'minorun', 'knowledge/dist/kb'))],
       destinationBucket: this.bucket,
       destinationKeyPrefix: 'kb/',
       memoryLimit: 512,

@@ -13,7 +13,7 @@ catalog.awsevents.com/api/sessions を呼んでいる。呼び出しに要る2�
 import datetime, json, re, sys, urllib.parse, urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2] / "packs" / __import__("os").environ.get("PACK", "minorun") / "knowledge"  # 知識の中身はパックの中（packs/<PACK>/knowledge）
 OUT = ROOT / "sources" / "sessions"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh) Chrome/130 Safari/537.36"}
 REG = "https://registration.awsevents.com"

@@ -20,6 +20,8 @@ import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# 問いはパックの中（packs/<PACK>/evals/e2e）。仕組みの検査なのでランナーはエンジンに残す
+CASES = HERE.parents[1] / "packs" / __import__("os").environ.get("PACK", "minorun") / "evals" / "e2e"
 DEFAULT_URL = os.environ.get("ENTRY_URL", "")
 INTERNAL = re.compile(r"search_\w+|get_announcements|show_map|\bnow\b\(|ツールを(使|呼)|ナレッジベースに|インターセプター")
 ASKING = re.compile(r"(調べ|取得し|確認し|検索し)ましょうか")
@@ -227,7 +229,7 @@ def main():
     ap.add_argument("--url", default=DEFAULT_URL)
     ap.add_argument("--only", type=int, help="先頭の N 件だけ")
     ap.add_argument("--workers", type=int, default=3)
-    ap.add_argument("--cases", default="cases.json", help="問いのファイル（tests/e2e/ 内）。smoke.json は全道具を1回ずつ呼ぶ毎朝の見回り用")
+    ap.add_argument("--cases", default="cases.json", help="問いのファイル（packs/<PACK>/evals/e2e/ 内）。smoke.json は全道具を1回ずつ呼ぶ毎朝の見回り用")
     ap.add_argument("--no-spans", action="store_true", help="トレースで道具の成否を読まない（AWS に入れない環境だけ）")
     ap.add_argument("--check-session", action="append", default=[],
                     help="問いを流さず、過去の会話IDの道具の成否だけを読む（--since-hours 前から）")
@@ -244,7 +246,7 @@ def main():
             print("NG  " if r["ng"] else "OK  ", r["session"], " / ".join(r["ng"]))
         raise SystemExit(1 if any(r["ng"] for r in rows) else 0)
     started = time.time()
-    cases = json.loads((HERE / a.cases).read_text())[: a.only]
+    cases = json.loads((CASES / a.cases).read_text())[: a.only]
     rows = []
     with cf.ThreadPoolExecutor(a.workers) as ex:
         futs = []

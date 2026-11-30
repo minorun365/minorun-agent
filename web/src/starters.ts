@@ -1,8 +1,8 @@
-// 最初に出す質問の例。自動生成する knowledge/starters.json と、選定した starters-curated.json を
+// 最初に出す質問の例。自動生成する packs/minorun/knowledge/starters.json と、選定した starters-curated.json を
 // ビルド時に読み込む。ナレッジベースの外のツールや最新情報を調べる問いはここで管理する。
 import { EN } from './i18n';
-import byTopic from '../../knowledge/starters.json';
-import curated from '../../knowledge/starters-curated.json';
+import byTopic from '../../packs/minorun/knowledge/starters.json';
+import curated from '../../packs/minorun/knowledge/starters-curated.json';
 
 const TOOLS = [
   're:Inventまであと何日？',
@@ -80,14 +80,9 @@ export const TECH_TOPICS = [
 const TECH_GROUPS: string[][] = EN ? [] : [DISCOVERY[0], ...TECH_TOPICS.map((t) => TOPIC_GROUPS[t] ?? [])]
   .filter((g) => g.length);
 
-// 特に推したい催し（KAG の re:Cap）の問い。開催日まで、初回の3問の2回に1回はここから1問を入れる
-// （2026-11-24 みのるん指示「結構プッシュしたいイベント」）。問いは事前回答のある after-recap の用意した質問
-export const PUSH_QUESTIONS = [
-  'KAGのre:Capでは何を話す？', 'KAGのre:Capは誰でも参加できる？',
-  'KAGのre:Capに懇親会はある？', 'みのるんの帰国後の登壇は？',
-];
-export const PUSH_UNTIL = Date.parse('2026-12-17T21:00:00+09:00');
-export const PUSH_RATE = 0.5;
+// 推したい催しの問い・期限・割合はパックの文言（packs/<PACK>/web/pack-text.ts の写し）
+import { PUSH_QUESTIONS, PUSH_UNTIL, PUSH_RATE } from './pack-text';
+export { PUSH_QUESTIONS, PUSH_UNTIL, PUSH_RATE };
 
 // 別々の話題から1問ずつ n 問選ぶ。exclude（直前に聞いた問いなど）は除く。
 // 2問以上のときは、推したい催しの問い（期間中・確率 PUSH_RATE）と技術の束から1問ずつを先に選んでから
