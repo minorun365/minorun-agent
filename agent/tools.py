@@ -112,21 +112,34 @@ def search_sessions(query: str = "", day: str = "", venue: str = "", session_typ
     参加者と会う方法・みのるんの参加スタイルや連絡先は search_2026 で調べる。
 
     Args:
-        query: 英語のキーワード（例: "AgentCore", "serverless", "keynote"）かセッションコード（例: "KEY001"）。登壇者名や会社名も可
+        query: 英語のキーワード（例: "AgentCore", "serverless", "keynote"）かセッションコード（例: "KEY001"）。登壇者名や会社名も可。
+            「朝イチ」「今から何がある」のように時間で探すときは空にして、day と start_after/start_before だけで引く
+            （語を入れるとその語を含む回だけになり、ほかの話題の語が混ざると早い回を取りこぼす）
         day: ラスベガス時間の日付 YYYY-MM-DD（2026-11-30〜2026-12-04）。絞らないなら空
         venue: 会場名の一部（MGM Grand / Venetian / Wynn / Caesars Forum / Caesars Palace）。絞らないなら空
         session_type: 形式の一部（Breakout / Chalk talk / Workshop / Builders / Lightning / Code talk / Keynote / Gamified learning / Featured experience）。絞らないなら空
         start_after: この時刻以降に始まる回だけ（ラスベガス時間 HH:MM。「昼食後」なら "13:00"、「夕方」なら "16:00"）。絞らないなら空
         start_before: この時刻より前に始まる回だけ（ラスベガス時間 HH:MM。「午前」なら "12:00"）。絞らないなら空
     """
-    retrieved, total, hits = catalog.search(query, day, venue, session_type,
-                                            start_after=start_after, start_before=start_before)
+    retrieved, total, hits, by_type = catalog.search(query, day, venue, session_type,
+                                                     start_after=start_after, start_before=start_before)
     turn = Turn.current
     if turn is not None and hits and turn.verify is None:
         turn.verify = catalog.start_verify([h["code"] for h in hits], query)
-    return {"snapshot_time_jst": retrieved[:16].replace("T", " "), "matched": total,
-            "note": "時刻はラスベガス時間。jst_start は日本時間",
-            "sessions": [catalog.view(h) for h in hits]}
+    extra = {}
+    if query.strip() and (start_after or start_before):
+        # 語と時刻を両方入れると、その語を含む回だけで「朝イチ」を決めてしまう（11/30「Keynoteは？朝イチは？」で
+        # "keynote" を入れたまま朝の回を探し、8:00 開始の36本を飛ばして 8:30 の1本を答えた）。同じ時間帯の全体を添える
+        _, all_total, _, all_types = catalog.search("", day, venue, session_type,
+                                                    start_after=start_after, start_before=start_before)
+        extra = {"same_time_without_query": {"matched": all_total, "by_type": all_types}}
+    return {"snapshot_time_jst": retrieved[:16].replace("T", " "), "matched": total, **extra,
+            "note": "時刻はラスベガス時間。jst_start は日本時間。sessions は当たった中の先頭だけで、"
+                    + ("語の一致が強い順（時刻順ではない）。" if query.strip() else "開始の早い順。")
+                    + "by_type は当たった全件の形式ごとの件数と最初の開始で、sessions に無い形式も"
+                    "ここにあれば「無い」と言わず session_type で絞って引き直す。"
+                    "same_time_without_query は語を外した同じ時間帯の全体で、「最初の回」「朝イチ」はこちらの first_start で答える",
+            "by_type": by_type, "sessions": [catalog.view(h) for h in hits]}
 
 
 @tool

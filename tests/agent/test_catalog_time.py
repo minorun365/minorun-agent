@@ -60,3 +60,46 @@ class TimeFilter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TypeSummary(unittest.TestCase):
+    """返す8件が朝食やグッズ配布で埋まっても、ほかの形式の回が当たっていることを件数で返す"""
+
+    def test_by_type_counts_all_hits_not_only_returned(self):
+        def item(code, kind, start):
+            return {"code": code, "title": code, "abstract": "", "type": kind,
+                    "times": [{"date": "2026-11-30", "start": start, "end": "", "room": "Venetian",
+                               "utc_start": f"2026/11/30 {start}:00"}]}
+        meals = [item(f"SVC{i}", "Event service", "07:00") for i in range(8)]
+        snap = {"retrieved": "2026-11-30T23:00:00+09:00", "sessions": {s["code"]: s for s in meals + [
+            item("WS1", "Workshop", "08:30"), item("WS2", "Workshop", "08:00")]}}
+        with mock.patch.object(catalog, "snapshot", return_value=snap):
+            _, total, hits, by_type = catalog.search(day="2026-11-30", start_before="10:00")
+        self.assertEqual(total, 10)
+        # 語なしのときは形式ごとに2件までを先に取るので、朝食8件の後ろのワークショップも名前つきで返る
+        self.assertEqual([h["code"] for h in hits][:4], ["SVC0", "SVC1", "WS2", "WS1"])
+        self.assertEqual(by_type["Workshop"], {"count": 2, "first_start": "2026-11-30 08:00"})
+        self.assertEqual(by_type["Event service"]["count"], 8)
+
+
+class SameTimeWithoutQuery(unittest.TestCase):
+    """語と時刻を両方入れたときは、語を外した同じ時間帯の全体も返す（朝イチの取りこぼし）"""
+
+    def test_keyword_and_time_also_returns_whole_window(self):
+        import tools
+
+        def item(code, kind, start, title):
+            return {"code": code, "title": title, "abstract": "", "type": kind,
+                    "times": [{"date": "2026-11-30", "start": start, "end": "", "room": "Venetian",
+                               "utc_start": f"2026/11/30 {start}:00"}]}
+        snap = {"retrieved": "2026-11-30T23:00:00+09:00", "sessions": {s["code"]: s for s in [
+            item("AMZ1", "Workshop", "08:30", "Keynote notes agent"), item("WS2", "Workshop", "08:00", "Agents")]}}
+        fn = getattr(tools.search_sessions, "_tool_func", None) or tools.search_sessions.__wrapped__
+        with mock.patch.object(catalog, "snapshot", return_value=snap), \
+                mock.patch.object(catalog, "start_verify", return_value=None):
+            out = fn(query="keynote", day="2026-11-30", start_before="10:00")
+            plain = fn(query="", day="2026-11-30", start_before="10:00")
+        self.assertEqual(out["matched"], 1)
+        self.assertEqual(out["same_time_without_query"]["by_type"]["Workshop"],
+                         {"count": 2, "first_start": "2026-11-30 08:00"})
+        self.assertNotIn("same_time_without_query", plain)

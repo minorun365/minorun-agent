@@ -124,9 +124,38 @@ def search(query="", day="", venue="", session_type="", limit=8, start_after="",
         else:
             score = 1
         first = min((t.get("utc_start") or "9" for t in slots or s.get("times") or []), default="9")
-        hits.append((-score, first, s))
+        hits.append((-score, first, s, slots))
     hits.sort(key=lambda h: (h[0], h[1]))
-    return snap["retrieved"], len(hits), [h[2] for h in hits[:limit]]
+    page = [h[2] for h in hits]
+    if not words and not session_type:
+        page = _spread(page, limit)
+    return snap["retrieved"], len(hits), page[:limit], _by_type(hits)
+
+
+def _spread(sessions, limit, per_type=2):
+    """語も形式も無いときの先頭の並び。開始の早い順のまま、形式ごとに per_type 件までを先に取る。
+    朝は朝食とグッズ配布が先頭の8件を埋め、8:00 のワークショップが名前つきで1件も返らなかった（11/30）"""
+    seen, first, rest = {}, [], []
+    for s in sessions:
+        kind = s.get("type") or ""
+        (first if seen.get(kind, 0) < per_type else rest).append(s)
+        seen[kind] = seen.get(kind, 0) + 1
+    return first + rest
+
+
+def _by_type(hits):
+    """当たった全件の形式ごとの件数と、いちばん早い開始（ラスベガス時間）。
+    返す8件が朝食やグッズ配布で埋まっても、ほかの形式の回があることをモデルが分かるようにする
+    （11/30「今日の朝イチのセッションは？」に、8:00開始のワークショップが36本あるのに「見当たらない」と答えた）"""
+    summary = {}
+    for _, _, s, slots in hits:
+        kind = s.get("type") or "Other"
+        starts = [f"{t.get('date')} {t.get('start')}" for t in slots or s.get("times") or [] if t.get("start")]
+        row = summary.setdefault(kind, {"count": 0, "first_start": None})
+        row["count"] += 1
+        if starts and (row["first_start"] is None or min(starts) < row["first_start"]):
+            row["first_start"] = min(starts)
+    return dict(sorted(summary.items(), key=lambda kv: -kv[1]["count"]))
 
 
 # ---- 公式カタログ API ----
