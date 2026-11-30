@@ -109,7 +109,7 @@ TASKS = concurrent.futures.ThreadPoolExecutor(max_workers=24)
 
 def _day(d):
     """d（YYYY-MM-DD か None）→ その日の日本時間0時と、終わり（今日なら今）"""
-    now = datetime.datetime.now(JST)
+    now = datetime.datetime.now(periods.zone())
     _, start, end = periods.bounds(d, now, COST_SINCE)
     return now, start, end
 
@@ -141,7 +141,7 @@ def _metrics(start, end, period):
         for r in res["MetricDataResults"]:
             series = out[keys[int(r["Id"][1:])]]
             for t, v in zip(r["Timestamps"], r["Values"]):
-                hour = t.astimezone(JST).replace(minute=0, second=0, microsecond=0)
+                hour = t.astimezone(periods.zone()).replace(minute=0, second=0, microsecond=0)
                 series[hour] = series.get(hour, 0.0) + float(v)
         if not res.get("NextToken"):
             break
@@ -176,8 +176,8 @@ def _rows(start, end, fields):
         "TableName": TABLE, "ProjectionExpression": ", ".join(paths),
         "ExpressionAttributeNames": names,
         "FilterExpression": "#c >= :s AND #c < :e",
-        "ExpressionAttributeValues": {":s": {"S": start.isoformat(timespec="seconds")},
-                                      ":e": {"S": end.isoformat(timespec="seconds")}}}
+        "ExpressionAttributeValues": {":s": {"S": start.astimezone(JST).isoformat(timespec="seconds")},
+                                      ":e": {"S": end.astimezone(JST).isoformat(timespec="seconds")}}}
     kwargs["ExpressionAttributeNames"]["#c"] = "created_at"
 
     # 表には日付の索引が無く毎回全件を読むので、表を区画に分けて並行に読む（1MBずつの順番待ちを減らす）
@@ -374,7 +374,7 @@ def hours(day):
     oa = slides_view.api_usd_by_hour(start, end)
     va = videos_view.api_usd_by_hour(start, end)
     for r in rows:
-        h = datetime.datetime.fromisoformat(r["created_at"]).replace(minute=0, second=0, microsecond=0)
+        h = datetime.datetime.fromisoformat(r["created_at"]).astimezone(periods.zone()).replace(minute=0, second=0, microsecond=0)
         by_hour.setdefault(h, []).append(r)
     out, h = [], start
     while h < end:
@@ -434,7 +434,7 @@ def _registered_users():
                 username = user["Username"]
                 if username.lower().startswith("google_"):
                     key = "user-" + hashlib.sha256(f"user:{username}".encode()).hexdigest()[:16]
-                    users[key] = {"registered_at": user["UserCreateDate"].astimezone(JST).isoformat()} if user.get("UserCreateDate") else {}
+                    users[key] = {"registered_at": user["UserCreateDate"].astimezone(periods.zone()).isoformat()} if user.get("UserCreateDate") else {}
             if not res.get("PaginationToken"):
                 break
             kwargs["PaginationToken"] = res["PaginationToken"]
@@ -554,7 +554,7 @@ def _ban_time(value):
     if not value:
         return "記録なし"
     try:
-        t = datetime.datetime.fromisoformat(value).astimezone(JST)
+        t = datetime.datetime.fromisoformat(value).astimezone(periods.zone())
         return f'{t:%Y/%-m/%-d}（{"月火水木金土日"[t.weekday()]}）{t:%H:%M:%S}'
     except ValueError:
         return "記録なし"
@@ -634,7 +634,7 @@ def _score_rows(rows, b):
 
 def _clock(value):
     try:
-        return f"{datetime.datetime.fromisoformat(value).astimezone(JST):%H:%M:%S}"
+        return f"{datetime.datetime.fromisoformat(value).astimezone(periods.zone()):%H:%M:%S}"
     except (TypeError, ValueError):
         return "--:--:--"
 
@@ -741,7 +741,7 @@ def _ban_list(items):
 def render_bans(identifier=None, page=1):
     items = bans()
     selected = next((b for b in items if b["identifier"] == identifier), None)
-    now = datetime.datetime.now(JST)
+    now = datetime.datetime.now(periods.zone())
     content, token = [], ""
     if identifier and not selected:
         content.append('<p>このIDの利用停止記録はありません。</p>')
@@ -794,7 +794,7 @@ def render_bans(identifier=None, page=1):
         if not b.get("reviewed_at"):
             token = _sign({"purpose": "ban-review", "identifier": identifier, "at": b["at"], "exp": time.time() + 3600})
     return f'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>利用停止｜監視ダッシュボード</title><style>{CSS}</style></head>
-<body><main class="wrap ban-wrap"><header class="top"><div><h1>利用停止</h1><div class="at">日本時間 {_ban_time(now.isoformat())} 時点</div></div></header>
+<body><main class="wrap ban-wrap"><header class="top"><div><h1>利用停止</h1><div class="at">{periods.zone_label()} {_ban_time(now.isoformat())} 時点</div></div></header>
 <nav class="ban-nav"><a href="./">‹ 要約へ</a>{'<a href="?v=bans">利用停止の一覧へ</a>' if identifier else ''}</nav>
 <div id="ban-content" data-review="{html.escape(token, quote=True)}">{''.join(content)}</div></main>{BAN_SCRIPT}</body></html>'''
 
@@ -894,7 +894,7 @@ def report(day=None, u="general", detail=True):
     groups = {}
     for r in rows:
         r["audience"] = _audience(r, owners)
-        h = datetime.datetime.fromisoformat(r["created_at"]).astimezone(JST).replace(minute=0, second=0, microsecond=0)
+        h = datetime.datetime.fromisoformat(r["created_at"]).astimezone(periods.zone()).replace(minute=0, second=0, microsecond=0)
         groups.setdefault(h, []).append(r)
         r["identifier"] = _identifier(_actor(r))
         if detail:
@@ -1231,10 +1231,19 @@ CSS += """
 header.dashboard-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 20px;align-items:start}
 .dashboard-title{min-width:0}
 header.top h1 span{display:inline-block}
-header.dashboard-top .logout{grid-column:2;grid-row:1;justify-self:end;white-space:nowrap}
+header.dashboard-top .top-right{grid-column:2;grid-row:1;justify-self:end;display:flex;align-items:center;gap:8px}
+header.dashboard-top .logout{white-space:nowrap}
+.tz-toggle{display:inline-flex;padding:3px;border-radius:999px;background:var(--soft);border:1px solid var(--line)}
+.tz-toggle a{padding:5px 12px;border-radius:999px;font-size:13px;color:var(--sub);white-space:nowrap}
+.tz-toggle a.on{background:var(--card);color:var(--accent);font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.08)}
 header.dashboard-top .day{grid-column:1/-1;grid-row:2;width:auto;justify-self:center;justify-content:center;gap:10px}
 @media(max-width:599px){
  header.dashboard-top .logout{font-size:12px;padding:8px 0}
+ header.dashboard-top{grid-template-columns:minmax(0,1fr);gap:10px}
+ header.dashboard-top .top-right{grid-column:1;grid-row:1}
+ header.dashboard-top .dashboard-title{grid-column:1;grid-row:2}
+ header.dashboard-top .day{grid-row:3}
+ .tz-toggle a{padding:4px 10px;font-size:12px}
  header.dashboard-top h1{font-size:20px;line-height:1.5}
 }
 #hours-panel{min-width:0}
@@ -1431,7 +1440,7 @@ def _recent_html(d, hrs, rows, banned=frozenset(), multi=False):
     ds, u = d.get("selection", ""), d.get("u")
     items = []
     for r in rows:
-        t = datetime.datetime.fromisoformat(r["created_at"])
+        t = datetime.datetime.fromisoformat(r["created_at"]).astimezone(periods.zone())
         when = (periods.date_label(t) + " " if multi else "") + t.strftime("%H:%M")
         identifier = r.get("identifier") or _identifier(_actor(r))
         tags = []
@@ -1500,9 +1509,10 @@ def _list_html(start, all_rows, page, f, u=None, qid=None, banned=frozenset(), f
     page = min(max(page, 1), pages)
     items = []
     for r in rows[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]:
-        t = datetime.datetime.fromisoformat(r["created_at"]).strftime("%H:%M")
+        at = datetime.datetime.fromisoformat(r["created_at"]).astimezone(periods.zone())
+        t = at.strftime("%H:%M")
         if multi:
-            t = periods.date_label(datetime.datetime.fromisoformat(r["created_at"])) + " " + t
+            t = periods.date_label(at) + " " + t
         parts = [t, AUDIENCES.get(r.get("audience"), ""), VIA_LABELS.get(r.get("via"), ""), "事前回答" if r.get("prebaked") else "", r.get("topic") or "", "・".join(x for x in (r.get("tools") or []) if x),
                  f"{len(r.get('answer') or '')}字"]
         meta = '<span class="dot">·</span>'.join(html.escape(x) for x in parts if x)
@@ -1579,7 +1589,7 @@ def _people_list(d, group):
     for person in people:
         href = html.escape(_url(v='list', d=d['selection'], u=person['identifier']))
         registered = person.get('registered_at')
-        at = periods.date_label(datetime.datetime.fromisoformat(registered)) if registered else '不明'
+        at = periods.date_label(datetime.datetime.fromisoformat(registered).astimezone(periods.zone())) if registered else '不明'
         content.append(f'<a class="user-row" href="{href}"><strong>{html.escape(person["identifier"])}</strong><span>登録日 {at}</span><span>選択期間 {person["questions"]}問 ›</span></a>')
     missing = group in ('registered', 'new') and d['registered_google'] is None
     body = ''.join(content) or ('<p>登録情報を取得できませんでした。</p>' if missing else '<p>該当する利用者はいません。</p>')
@@ -1675,7 +1685,7 @@ def render(view, day, page, f=None, u=None, qid=None, group="registered"):
     view = view if view in ("hours", "list", "errors", "people", "slides", "videos") else "sum"
     # 質問の集計と互いに待たない取得（利用停止・通信エラー・スライド・持ち主）を、同時に始める
     _, p_start, p_end = _range(day)
-    fb, fe = TASKS.submit(bans), TASKS.submit(_period_errors, p_start, p_end, datetime.datetime.now(JST))
+    fb, fe = TASKS.submit(bans), TASKS.submit(_period_errors, p_start, p_end, datetime.datetime.now(periods.zone()))
     fs, fw = TASKS.submit(_slide_jobs, p_start, p_end, view), TASKS.submit(_owner_actors)
     fv = TASKS.submit(_video_jobs, p_start, p_end, view)
     d, hrs, total, rows = report(day, u, detail=view in ("list", "slides"))
@@ -1718,8 +1728,8 @@ def render(view, day, page, f=None, u=None, qid=None, group="registered"):
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <meta name="theme-color" content="#ffffff"><title>監視ダッシュボード</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%23c55a11%22%2F%3E%3Cpath%20d%3D%22M8%2024V17M16%2024V8M24%2024V12%22%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E"><style>{CSS}</style></head><body data-day="{start:%Y-%m-%d}" data-follow-today="{str(follow_today).lower()}"><div class="wrap">
-<header class="top dashboard-top"><div class="dashboard-title"><h1><span>みのるんエージェント</span> <span>監視ダッシュボード</span></h1><div class="at">日本時間 {now:%-m/%-d}（{"月火水木金土日"[now.weekday()]}）{now:%H:%M:%S} 時点</div></div>
-<a class="btn quiet logout" href="logout">ログアウト</a><div class="day">{controls}</div></header>
+<header class="top dashboard-top"><div class="dashboard-title"><h1><span>みのるんエージェント</span> <span>監視ダッシュボード</span></h1><div class="at">{periods.zone_label()} {now:%-m/%-d}（{"月火水木金土日"[now.weekday()]}）{now:%H:%M:%S} 時点</div></div>
+<div class="top-right">{_tz_toggle()}<a class="btn quiet logout" href="logout">ログアウト</a></div><div class="day">{controls}</div></header>
 <nav class="tabs">{tabs}</nav>
 {_people_html(d, view, f)}
 {_owner_script()}
@@ -1907,6 +1917,29 @@ def _message(text, link):
 <a class="btn" href="{link}">{label}</a></div></div></body></html>"""
 
 
+TZ_COOKIE_DAYS = 365
+
+
+def _tz_toggle():
+    """右上の時間帯の切り替え。押すと /tz が cookie を置き、見ていた画面（クエリ）へ戻す。"""
+    links = []
+    for key, text in (("jp", "日本"), ("lv", "ラスベガス")):
+        on = key == periods.zone_key()
+        links.append(f'<a href="tz?z={key}"{' class="on" aria-current="true"' if on else ''}>{text}</a>')
+    return ('<nav class="tz-toggle" aria-label="表示の時間帯">' + "".join(links) + '</nav>'
+            '<script>document.querySelectorAll(".tz-toggle a").forEach(a => a.addEventListener("click", () => {'
+            ' a.href += "&back=" + encodeURIComponent(location.search); }));</script>')
+
+
+def _set_tz(event, q):
+    z = q.get("z") if q.get("z") in periods.ZONES else "jp"
+    back = q.get("back") or ""
+    # 戻り先は同じページのクエリだけに限る（よそのURLへ飛ばさない）
+    if not back.startswith("?") or "//" in back or "\\" in back:
+        back = ""
+    return _redirect(_base(event) + back, [_cookie("up_tz", z, TZ_COOKIE_DAYS * 86400)])
+
+
 def _html(body, status=200):
     return {"statusCode": status, "headers": {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
                                               "X-Robots-Tag": "noindex"}, "body": body}
@@ -1922,6 +1955,7 @@ def _rolling_cost(now):
 
 
 def handler(event, _context):
+    periods.use("jp")
     if "requestContext" not in event:
         # 定期実行：今日の概算コストをメトリクスに出す（EMF）。費用のアラームの元なので、表示用の重い集計は省いて必ず間に合わせる
         d = summary(pace=False)
@@ -1968,6 +2002,9 @@ def handler(event, _context):
     session = _verify(_cookies(event).get("up_session", ""))
     if not session or session.get("email") != ADMIN_EMAIL:
         return _redirect(_base(event) + "login")
+    periods.use(_cookies(event).get("up_tz", "jp"))
+    if path == "/tz":
+        return _set_tz(event, q)
     if path == "/passkey-offer":
         return _html(_passkey_offer())
     if path == "/passkey-later":

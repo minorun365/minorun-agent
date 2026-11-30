@@ -1,22 +1,19 @@
 {
  "about-minorun-kag": {
-  "hash": "c3cfe6ff06b5d607",
+  "hash": "8705d6839d1388f2",
   "facts": 142,
   "questions": [
    "LLMアプリ開発の入門書は誰向け？",
    "最新刊のClaude Code本は誰向け？",
-   "AI大作戦には、どんな立場で出てる？",
-   "KAGのダイナミック・ケイパビリティって何？",
    "みのるんへの講演依頼はどこから？",
    "みのるんを現地で見つける目印は何？"
   ]
  },
  "about-this-app": {
-  "hash": "e57fb1cc8f92469b",
+  "hash": "8f59cd0900973177",
   "facts": 117,
   "questions": [
    "障害が起きたら運営者へどう知らせる？",
-   "HTMLの共有ツールは開発でどう使っている？",
    "回答が足りないと追加で何をする？",
    "次の質問の候補はどうやって作られる？",
    "質問に添えた画像は会話に残る？",
@@ -24,19 +21,16 @@
   ]
  },
  "after-recap": {
-  "hash": "3497ea30a4a55a16",
+  "hash": "5ea8265850e16f11",
   "facts": 231,
   "questions": [
-   "質問者の声は録音で残せる？",
-   "帰国後の録音はAIに何を先に渡す？",
    "速報セミナーは事前の申し込みが要る？",
-   "現地参加者は速報を何時に見ればいい？",
    "セッション以外の気づきは何で残しておく？",
    "帰国後の振り返りは行く前と何を比べればいい？"
   ]
  },
  "community-japan": {
-  "hash": "b950bbd966d6f344",
+  "hash": "d3809711efb80db4",
   "facts": 427,
   "questions": [
    "Daily re:Capは回ごとに申し込む？",
@@ -46,7 +40,7 @@
   ]
  },
  "community-networking": {
-  "hash": "0473cde4ba0603c9",
+  "hash": "052062fb1ac06e63",
   "facts": 269,
   "questions": [
    "直前交流会で現地の行動仲間は作れる？",
@@ -58,19 +52,17 @@
   ]
  },
  "community-programs": {
-  "hash": "ab18d276c05ced6d",
+  "hash": "b8a39601a68ee1c6",
   "facts": 91,
   "questions": [
    "ジャケットのリクエスト締切はいつ？",
    "Golden Jacketの申請条件は何？",
-   "表彰式に出られない時はどこで受け取る？",
-   "申請後の確認メールはいつ届く？",
    "Heroは自分から申し込める？",
    "UGリーダーはどんな支援を受けられる？"
   ]
  },
  "first-trip-abroad": {
-  "hash": "f5fc23b7653e427d",
+  "hash": "d6d1c05db4291e45",
   "facts": 77,
   "questions": [
    "初めてでもJTBのツアーに空港送迎はある？",
@@ -82,7 +74,7 @@
   ]
  },
  "flight-comfort": {
-  "hash": "bebcf0d5635d0d7d",
+  "hash": "0f7bf85afbb52e22",
   "facts": 75,
   "questions": [
    "帰りの便の座席、いつ押さえればいい？",
@@ -94,10 +86,9 @@
   ]
  },
  "flight-trouble": {
-  "hash": "644e0a9b89504386",
+  "hash": "4d2289bd269763da",
   "facts": 56,
   "questions": [
-   "金曜の昼、空港へはバスが早い？",
    "乗り継ぎは何時間空けておけば安心？",
    "ユナイテッドのアプリで自動で再予約される？",
    "欠航で泊まるホテル代は出る？",
@@ -106,28 +97,22 @@
   ]
  },
  "future-invent": {
-  "hash": "517a565e8b241751",
+  "hash": "8eb8014546ef12ef",
   "facts": 72,
   "questions": [
    "登壇経験がなくても応募できる？",
-   "エッセイには何を書けばいい？",
-   "数字や証拠はどう示せばいい？",
-   "既存機能の他リージョン追加は載せる？",
-   "英語試験の点数で足切りはある？",
    "AWS初心者はまず何を受ければいい？"
   ]
  },
  "history-announcements": {
-  "hash": "eb8afbcdba0ab682",
+  "hash": "19aaa8d1e3aafdd0",
   "facts": 483,
   "questions": [
-   "2025年の基調講演で何が発表された？",
-   "Scenariosは一問一答と何が違う？",
-   "EBSの全ブロックで公開スナップショットは？"
+   "2025年の基調講演で何が発表された？"
   ]
  },
  "immigration": {
-  "hash": "44abfb7cdb6c5855",
+  "hash": "24e56306b5ab5710",
   "facts": 49,
   "questions": [
    "乗り継ぎのとき荷物はどうすればいい？",
@@ -139,31 +124,22 @@
   ]
  },
  "kag-activities": {
-  "hash": "b9b372d38e755439",
+  "hash": "a0e781b0c02f2292",
   "facts": 1075,
   "questions": [
    "カグカグはどうやって決まった？",
    "カグカグの名前には何が掛かってる？",
    "カグカグのグッズは展示会で何がもらえる？",
-   "カグカグはなぜプログラミングを始めた？",
-   "青山さんの「妥協させない」はどういう意味？",
-   "青山さんはどうやってKAGに入社した？"
+   "カグカグはなぜプログラミングを始めた？"
   ]
  },
  "kag-tech": {
-  "hash": "0934eafcf15ccab5",
+  "hash": "135efebf0eab818c",
   "facts": 732,
-  "questions": [
-   "鶴見駅バスアプリ、一番手間がかかったのは？",
-   "領収書はDBに入れず、どう扱ってる？",
-   "英語の音読、何を使って続けた？",
-   "電源断対策、Zero 2で断念したのは？",
-   "800x480pxの画面に何を出している？",
-   "難単語の意味、語源からどう推測する？"
-  ]
+  "questions": []
  },
  "lasvegas-hotel": {
-  "hash": "71de8ee702b2b62e",
+  "hash": "589b67cb0861127f",
   "facts": 139,
   "questions": [
    "Venetianの部屋は何向きがいい？",
@@ -175,19 +151,18 @@
   ]
  },
  "lasvegas-hotel-stay": {
-  "hash": "876d6536edacc4c2",
+  "hash": "c4c9cc58bc506459",
   "facts": 88,
   "questions": [
    "宿泊料以外に取られるデポジットはいくら？",
    "ミニバーはセンサー付きか、どう確認する？",
    "ミニバーの1品だけ取り消すには何と言う？",
-   "ミニバーで使った物の動画は証拠になる？",
    "スリッパがない部屋ではサンダルで代用できる？",
    "清掃チップは何てメモを添えて置けばいい？"
   ]
  },
  "lasvegas-leisure": {
-  "hash": "6cdf9efc5df54647",
+  "hash": "0ad2f82c9277881d",
   "facts": 106,
   "questions": [
    "グランドキャニオンまで道のりでどれくらい？",
@@ -199,11 +174,10 @@
   ]
  },
  "lasvegas-safety": {
-  "hash": "9b3b1f2fad587baf",
+  "hash": "c2744d01964fabda",
   "facts": 89,
   "questions": [
    "手話通訳の申込はいつまで？",
-   "申込なしで使える支援にはどんなものがある？",
    "米国で警察や救急を呼ぶなら何番？",
    "夜間の緊急時に日本語で頼れる番号は？",
    "Uberに乗る前に何を照合すればいい？",
@@ -211,7 +185,7 @@
   ]
  },
  "lasvegas-shopping": {
-  "hash": "89d2f3c24c602a3e",
+  "hash": "d9fd7c8a91225be9",
   "facts": 34,
   "questions": [
    "米国で風邪薬は箱のどこを見て選べばいい？",
@@ -221,7 +195,7 @@
   ]
  },
  "lost-items": {
-  "hash": "79a923558b36bd89",
+  "hash": "8a3809b523274cef",
   "facts": 70,
   "questions": [
    "パスポート見つかっても使えなくなる？",
@@ -233,7 +207,7 @@
   ]
  },
  "mindset": {
-  "hash": "e6a4bbd6fe09e05d",
+  "hash": "b76e58b204be0fb0",
   "facts": 434,
   "questions": [
    "チョークトークは英語が苦手でも持ち帰れる？",
@@ -245,7 +219,7 @@
   ]
  },
  "minorun-books": {
-  "hash": "31c9f8fd3835364d",
+  "hash": "d88a79772991f604",
   "facts": 22,
   "questions": [
    "Claude Code本は誰に向けた本？",
@@ -257,20 +231,17 @@
   ]
  },
  "pre-invent": {
-  "hash": "3a3a084473a82fc0",
+  "hash": "c8ac13cf6b586b36",
   "facts": 48,
   "questions": [
-   "11/28のツアーはどこを巡る？",
    "aws loginでCLIの認証に何を使う？",
-   "会期前週に一般提供されたKiroって何？",
-   "予選落ちの解説動画は何本、どう見ればいい？"
+   "会期前週に一般提供されたKiroって何？"
   ]
  },
  "prep-approval": {
-  "hash": "43c97c86f31fb264",
+  "hash": "9916b328129d6a74",
   "facts": 99,
   "questions": [
-   "社長から声がかれば説得メールは要らない？",
    "参加理由の社内ブログには何を書くと伝わる？",
    "初日でついていけなかったら予定はどう変える？",
    "英語に慣れるなら昨年のどの動画を見る？",
@@ -279,7 +250,7 @@
   ]
  },
  "prep-connectivity": {
-  "hash": "49bcd3e15be3f10a",
+  "hash": "72488aee45fe3faf",
   "facts": 182,
   "questions": [
    "ahamoのままで海外で通信できる？",
@@ -291,19 +262,18 @@
   ]
  },
  "prep-flight-entry": {
-  "hash": "85b4fec1af8007f3",
+  "hash": "fd27d64bf4d36ed2",
   "facts": 287,
   "questions": [
    "ESTAは公式アプリから申請できる？",
    "パスポートを新しくするなら何を先にする？",
    "帰国の携帯品申告は電子でも出せる？",
    "米国へ飛ぶ便の申告書、いつから署名が要る？",
-   "コンゴ経由の乗り継ぎでも申告は必要？",
    "家族で行くと申告は1人ずつ必要？"
   ]
  },
  "prep-health": {
-  "hash": "ece012a6d008ff46",
+  "hash": "ae7898c869c0b3c0",
   "facts": 176,
   "questions": [
    "ラスベガスは気温より乾燥がきつい？",
@@ -315,19 +285,16 @@
   ]
  },
  "prep-money": {
-  "hash": "01a4969e86a2b2f4",
+  "hash": "bb2219eeaab1eaab",
   "facts": 167,
   "questions": [
-   "キャンセルは何月何日まで全額返金？",
-   "10枚以上を一度に買うと何%引き？",
    "ラスベガスで現金はどのくらい持てばいい？",
    "Uberのチップは運賃の何%が目安？",
-   "1ドル札と5ドル札、何枚ずつ用意する？",
-   "Expediaで11泊すると総額はいくら？"
+   "1ドル札と5ドル札、何枚ずつ用意する？"
   ]
  },
  "prep-packing": {
-  "hash": "a0d5cf2741d152f9",
+  "hash": "edcf67c6619fe0e3",
   "facts": 251,
   "questions": [
    "水筒を忘れたら、現地のどこで買える？",
@@ -339,7 +306,7 @@
   ]
  },
  "prep-registration": {
-  "hash": "7573d75ea839a753",
+  "hash": "712cca68071b3d7d",
   "facts": 329,
   "questions": [
    "顔写真を事前にアップすると何が早くなる？",
@@ -350,17 +317,16 @@
   ]
  },
  "program-expo-swag": {
-  "hash": "609d9bbeec1d0e48",
+  "hash": "b6cd1438c80ec4a6",
   "facts": 274,
   "questions": [
    "Wynnのセキュリティ系スポンサーは？",
    "Lightning Talksはどんな内容？",
-   "えきすぽばんざいは何のガイド？",
    "Expoのノベルティは突然配られる？"
   ]
  },
  "program-jam-gameday": {
-  "hash": "dea3c0fe32075d0e",
+  "hash": "d17156551c1971c1",
   "facts": 237,
   "questions": [
    "GameDayの前に何を予習すればいい？",
@@ -371,7 +337,7 @@
   ]
  },
  "program-keynote": {
-  "hash": "174e52cbd60a883d",
+  "hash": "c198107f15bb502b",
   "facts": 359,
   "questions": [
    "キーノート5本は全部同じ会場？",
@@ -383,7 +349,7 @@
   ]
  },
  "program-other": {
-  "hash": "50c73c1891c0422f",
+  "hash": "d493ef290a15cf27",
   "facts": 332,
   "questions": [
    "配信登録者はハンズオンラボにも参加できる？",
@@ -393,7 +359,7 @@
   ]
  },
  "program-parties": {
-  "hash": "77b554cbfeeb6a1b",
+  "hash": "dcd1715ad372ef10",
   "facts": 155,
   "questions": [
    "チキンウィングの大食い大会は事前登録が必要？",
@@ -405,7 +371,7 @@
   ]
  },
  "program-session-types": {
-  "hash": "98b61407f36a5a9a",
+  "hash": "d90587b807d83393",
   "facts": 521,
   "questions": [
    "チョークトークは何人くらいの部屋？",
@@ -417,43 +383,36 @@
   ]
  },
  "recent-updates": {
-  "hash": "23740cec5afa25e8",
+  "hash": "64dc089bbee31720",
   "facts": 193,
   "questions": [
    "Interconnectの1Gbpsは無料？",
    "Athenaの利用履歴はどこに溜まる？",
    "Glueの標準コネクタ、何種類増えた？",
    "MicroVMsは何リージョンで使える？",
-   "Kiro Autoは何に引き継ぐ？",
    "ログの保存期間、アカウントで一括設定できる？"
   ]
  },
  "tech-agents": {
-  "hash": "268f56bc67017a52",
+  "hash": "bd535cf65b42f3be",
   "facts": 629,
   "questions": [
-   "Web検索APIは1,000回で何ドル？",
    "Connectの外部ツール、東京でも使える？",
-   "StrandsはOpenAIも呼べる？",
-   "Mastra MCPのサンプル、何を入れる？",
-   "Cloudflareの制約、メモリはいくつ？",
-   "uv initの後、何を入れればいい？"
+   "StrandsはOpenAIも呼べる？"
   ]
  },
  "tech-ai-work": {
-  "hash": "fcd560ed67d78bc1",
+  "hash": "badedb40c78c79a7",
   "facts": 268,
   "questions": [
    "CLAUDE.mdが肥大化したら何をする？",
    "調査をメインの会話を汚さずにやるには？",
-   "Reviewerのセッションは何をさせる？",
    "Claude Codeの認証をやり直すには？",
-   "英語の回答を差し戻すフックはどこで手に入る？",
    "経費精算はAIに何を任せて何を人がやる？"
   ]
  },
  "tech-bedrock": {
-  "hash": "26f981740cb6ca90",
+  "hash": "87fcb202077fc278",
   "facts": 497,
   "questions": [
    "Fable 5.2はどこから使える？",
@@ -465,19 +424,17 @@
   ]
  },
  "tech-output": {
-  "hash": "7d1652ec27210d5c",
+  "hash": "76cb9629e305cf5c",
   "facts": 143,
   "questions": [
    "OGP画像を確実に更新するには何を足す？",
    "社内展開はどの順で広げればいい？",
    "社内のアウトプット文化は何段階で育った？",
-   "流用スライドの見出しと図の対応はどう調べる？",
-   "PDFの余白ズレは何で自動検出する？",
    "LangChain本は何ページある？"
   ]
  },
  "venue-campus": {
-  "hash": "5df8b9169932dc1a",
+  "hash": "28f5ed3d698b7bd1",
   "facts": 187,
   "questions": [
    "授乳室や静かな部屋は会場ごとにある？",
@@ -489,7 +446,7 @@
   ]
  },
  "venue-food": {
-  "hash": "09c1cdbec1f8e2a6",
+  "hash": "de626b05ffc039d8",
   "facts": 166,
   "questions": [
    "朝食と昼食は会場で無料で食べられる？",
@@ -501,7 +458,7 @@
   ]
  },
  "venue-shuttle": {
-  "hash": "684eface2371335f",
+  "hash": "72d62ab82f4d11e8",
   "facts": 143,
   "questions": [
    "12月4日のシャトル、何時から何時まで？",
@@ -513,7 +470,7 @@
   ]
  },
  "venue-wayfinding": {
-  "hash": "6fcc34d59c796dd6",
+  "hash": "b75845af34af52ce",
   "facts": 34,
   "questions": [
    "日曜に下見するなら何を回ればいい？",
@@ -525,7 +482,7 @@
   ]
  },
  "women-participants": {
-  "hash": "09cb192fc9f936e3",
+  "hash": "fabdde6bb2c77bce",
   "facts": 23,
   "questions": [
    "パーティーも行動規範の対象になる？",

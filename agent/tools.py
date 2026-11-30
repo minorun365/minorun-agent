@@ -150,6 +150,22 @@ def search_past(query: str) -> dict:
     return {"year": "2025年以前の情報（過去の参考）", **compact_sources(mark_fragments(_kb("kb-past", query)))}
 
 
+# 認定試験の問題を流出させて売るサイト（ブレインダンプ）。AWS 認定の規約は使うことを禁じており、
+# 出典に付けると受験者に不正を勧めることになるので、Web 検索の結果から落とす（11/29 AIB の勉強法の回答で出典に出た）
+EXAM_DUMP_HOSTS = ("examtopics.com", "itexams.com", "pass4success.com", "exam-labs.com", "examcollection.com",
+                   "killexams.com", "certkiller.com", "passleader.com", "prepaway.com", "vceplus.io", "certleader.com",
+                   "passitdump.com", "marks4sure.com", "certification-questions.com", "skillcertpro.com")
+
+
+def _exam_dump(url):
+    host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    return "dump" in host or any(host == h or host.endswith("." + h) for h in EXAM_DUMP_HOSTS)
+
+
+def _drop_dumps(results):
+    return [r for r in results if not _exam_dump(r.get("url"))]
+
+
 @tool
 def search_web(query: str) -> dict:
     """Web を検索する。ナレッジベースに無いこと、最新の発表やニュースを調べるときに使う。
@@ -159,7 +175,7 @@ def search_web(query: str) -> dict:
     """
     data = _call("web___WebSearch", {"query": query, "maxResults": WEB_RESULTS})
     return {"results": [{"title": r.get("title"), "url": r.get("url"), "published": r.get("publishedDate"),
-                         "text": (r.get("text") or "")[:700]} for r in data.get("results", [])]}
+                         "text": (r.get("text") or "")[:700]} for r in _drop_dumps(data.get("results", []))]}
 
 
 _brave_key = None
@@ -209,7 +225,7 @@ def search_recent(query: str) -> dict:
     data = _brave(query)
     return {"period": "直近1週間", "results": [
         {"title": r.get("title"), "url": r.get("url"), "age": r.get("age") or r.get("page_age"),
-         "text": (r.get("description") or "")[:500]} for r in data.get("web", {}).get("results", [])]}
+         "text": (r.get("description") or "")[:500]} for r in _drop_dumps(data.get("web", {}).get("results", []))]}
 
 
 @tool
@@ -222,7 +238,7 @@ def search_japanese(query: str) -> dict:
     data = _brave(query, freshness="")
     return {"results": [{"title": r.get("title"), "url": r.get("url"),
                          "text": (r.get("description") or "")[:700]}
-                        for r in data.get("web", {}).get("results", [])]}
+                        for r in _drop_dumps(data.get("web", {}).get("results", []))]}
 
 
 def _x_search(operation, args):

@@ -13,6 +13,7 @@ import json
 import os
 
 import boto3
+import periods
 
 import slides_view
 
@@ -108,7 +109,7 @@ def _events(logs, group, pattern, start_ms, end_ms):
 
 
 def api_usd_by_hour(start, end):
-    """動画作成機能が Claude API（Anthropic のクレジット）で払った Opus の費用を、日本時間の時台ごとに返す。
+    """動画作成機能が Claude API（Anthropic のクレジット）で払った Opus の費用を、表示の時間帯の時台ごとに返す。
     AWS/Bedrock のメトリクスには載らないので、1本ごとの最後のログ行のトークン数から足す。
     Claude API が使えず Bedrock へ回った行（model_route）が同じログストリーム＝同じジョブにあるものは、
     Bedrock の Opus のトークン数として既に数えているので足さない（二重に数えない）。"""
@@ -124,7 +125,7 @@ def api_usd_by_hour(start, end):
             for ts, stream, rec in _events(logs, group, "{ $.job = * && $.ok IS TRUE }", start_ms, end_ms):
                 if stream in fell:
                     continue
-                h = datetime.datetime.fromtimestamp(ts / 1000, JST).replace(minute=0, second=0, microsecond=0)
+                h = datetime.datetime.fromtimestamp(ts / 1000, periods.zone()).replace(minute=0, second=0, microsecond=0)
                 out[h] = out.get(h, 0.0) + (usd(rec) or 0.0)
     except Exception as e:
         print(json.dumps({"videos_cost": "unavailable", "error": type(e).__name__}))
@@ -222,7 +223,7 @@ def panel(jobs, now, multi, url, period_label):
     sub = (f'{len(jobs)}本（できた {states.count("done")}・作成中 {states.count("working")}・失敗 {states.count("error")}）'
            f'・作成費 ${total:.2f}（約{total * 150:,.0f}円）')
     for j in jobs:
-        j["day"] = datetime.datetime.fromtimestamp(j["at"], JST).strftime("%Y-%m-%d")
+        j["day"] = datetime.datetime.fromtimestamp(j["at"], periods.zone()).strftime("%Y-%m-%d")
     body = "".join(card(j, now, multi, url) for j in jobs) or f'<p class="note inline">{period_label}に作った動画はありません。</p>'
     return (f'<div class="card"><h2>作った動画<small>{sub}</small></h2>'
             f'<p class="legend">新しい順。ポスターを押すと動画のページが開きます。作成費は動画作成機能の Opus のトークンだけの概算です（読み上げと動画にまとめる処理の分は含みません）。</p>'

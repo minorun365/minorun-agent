@@ -170,6 +170,8 @@ def judge(case, events, status):
     links = LINK.findall(text)
     if len(links) > 2:
         warn.append(f"出典ラベルが{len(links)}個")
+    if case.get("forbid") and re.search(case["forbid"], text):
+        ng.append(f"書いてはいけない内容: {re.search(case['forbid'], text).group(0)}")
     want = case.get("tools", [])
     if case.get("meet_minorun"):
         if "search_2026" not in tools_used:

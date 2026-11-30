@@ -3,6 +3,7 @@
   python3 knowledge/tools/prebaked.py check [topic ...] [--stamp]   形式・長さ・出典を検査（--stamp で事実の指紋を記録）
   python3 knowledge/tools/prebaked.py stale                          知識が変わって作り直しが要る話題を出す
   python3 knowledge/tools/prebaked.py build                          指紋が今の知識と一致する話題だけを agent/prebaked.json へ写す
+  uv run --with boto3 python knowledge/tools/prebaked.py publish     agent/prebaked.json を S3 へ置き、動いている Runtime に1分以内で使わせる（出し直し不要）
 
 1ファイルの形：
 {"topic": "...", "facts_hash": "...", "items": [
@@ -12,8 +13,10 @@
  "skipped": [{"q": "...", "reason": "..."}]}
 """
 
+import datetime
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -157,8 +160,33 @@ def build():
                                 "next": [n["q"] for n in item["next"]]}
             for n in item["next"]:
                 follow[f"{item['q']}\n{n['q']}"] = {"tools": n["tools"], "map": n.get("map"), "answer": n["answer"], "until": n.get("until")}
-    OUT.write_text(json.dumps({"first": first, "follow": follow}, ensure_ascii=False, separators=(",", ":")) + "\n")
+    # built は「イメージの版と S3 の版のどちらが新しいか」を Runtime が見分ける印（agent/prebaked.py の refresh）
+    built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    OUT.write_text(json.dumps({"built": built, "first": first, "follow": follow}, ensure_ascii=False, separators=(",", ":")) + "\n")
     return len(first), len(follow), sorted(bad)
+
+
+PACK_PREFIX = "pack/prebaked/"
+
+
+def publish(bucket=None, client=None):
+    """agent/prebaked.json を S3 へ置く。中身を先に置いてから目印（current.json）を書き換えるので、読む側は途中の状態を見ない。"""
+    body = OUT.read_bytes()
+    data = json.loads(body)
+    if not data.get("built"):
+        raise SystemExit("agent/prebaked.json に built がありません。先に build を流してください")
+    if client is None:
+        import boto3
+        profile = None if os.environ.get("AWS_ACCESS_KEY_ID") else os.environ.get("AWS_PROFILE", "sandbox")
+        session = boto3.Session(profile_name=profile, region_name="us-west-2")
+        client = session.client("s3")
+        bucket = bucket or f"minorun-agent-knowledge-{session.client('sts').get_caller_identity()['Account']}"
+    key = f"{PACK_PREFIX}{data['built'].replace(':', '')}-{hashlib.sha256(body).hexdigest()[:8]}.json"
+    client.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
+    pointer = {"built": data["built"], "key": key, "first": len(data["first"]), "follow": len(data["follow"])}
+    client.put_object(Bucket=bucket, Key=f"{PACK_PREFIX}current.json", Body=json.dumps(pointer).encode(),
+                      ContentType="application/json", CacheControl="no-store")
+    return bucket, pointer
 
 
 if __name__ == "__main__":
@@ -179,3 +207,6 @@ if __name__ == "__main__":
     elif cmd == "build":
         n1, n2, bad = build()
         print(f"1問目 {n1}問・2問目 {n2}問を {OUT.relative_to(ROOT)} へ写しました" + (f"（古いので外した話題: {', '.join(bad)}）" if bad else ""))
+    elif cmd == "publish":
+        bucket, pointer = publish()
+        print(f"s3://{bucket}/{pointer['key']} を置きました（1問目 {pointer['first']}問・2問目 {pointer['follow']}問、built {pointer['built']}）。動いている Runtime は1分以内に使い始めます")

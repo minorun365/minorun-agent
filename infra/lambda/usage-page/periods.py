@@ -1,7 +1,66 @@
-"""日本時間の集計期間と、その期間を保持するURLの値。"""
+"""表示の時間帯（日本時間かラスベガス時間）で区切る集計期間と、その期間を保持するURLの値。"""
 import datetime as dt
 
 JST = dt.timezone(dt.timedelta(hours=9))
+
+
+class _LasVegas(dt.tzinfo):
+    """ラスベガス（米国太平洋時間）。Lambda には tzdata が無いので、米国の夏時間の決まりを直接持つ。
+    夏時間は3月の第2日曜 2:00 から11月の第1日曜 2:00 まで（UTC では 10:00 と 9:00）。"""
+
+    @staticmethod
+    def _sunday(year, month, nth):
+        first = dt.datetime(year, month, 1)
+        return first + dt.timedelta(days=(6 - first.weekday()) % 7 + 7 * (nth - 1))
+
+    def _dst_wall(self, wall):
+        # 11月の 1:00〜2:00 は2回来る。1回目（fold=0）を夏時間、2回目（fold=1）を標準時とする
+        start = self._sunday(wall.year, 3, 2).replace(hour=2)
+        end = self._sunday(wall.year, 11, 1).replace(hour=2)
+        w = wall.replace(tzinfo=None, fold=0)
+        if end - dt.timedelta(hours=1) <= w < end:
+            return not wall.fold
+        return start <= w < end
+
+    def utcoffset(self, d):
+        return dt.timedelta(hours=-7 if self._dst_wall(d) else -8)
+
+    def dst(self, d):
+        return dt.timedelta(hours=1 if self._dst_wall(d) else 0)
+
+    def tzname(self, d):
+        return "PDT" if self._dst_wall(d) else "PST"
+
+    def fromutc(self, d):
+        u = d.replace(tzinfo=None)
+        start = self._sunday(u.year, 3, 2).replace(hour=10)
+        end = self._sunday(u.year, 11, 1).replace(hour=9)
+        dst = start <= u < end
+        wall = u + dt.timedelta(hours=-7 if dst else -8)
+        second = not dst and end <= u < end + dt.timedelta(hours=1)
+        return wall.replace(tzinfo=self, fold=1 if second else 0)
+
+
+LAS_VEGAS = _LasVegas()
+ZONES = {"jp": ("日本時間", JST), "lv": ("ラスベガス時間", LAS_VEGAS)}
+_current = ["jp"]
+
+
+def use(name):
+    """この呼び出しで表示に使う時間帯を決める（Lambda は1つの実行環境で1件ずつ処理する）。"""
+    _current[0] = name if name in ZONES else "jp"
+
+
+def zone_key():
+    return _current[0]
+
+
+def zone():
+    return ZONES[_current[0]][1]
+
+
+def zone_label():
+    return ZONES[_current[0]][0]
 
 
 def bounds(value, now, since):
@@ -13,9 +72,9 @@ def bounds(value, now, since):
     except (ValueError, TypeError):
         start = now.date()
     start = min(start, now.date())
-    start = dt.datetime.combine(start, dt.time(), JST)
+    start = dt.datetime.combine(start, dt.time(), zone())
     if mode == 'all':
-        return mode, since.astimezone(JST), now
+        return mode, since.astimezone(zone()), now
     if mode == 'week':
         start -= dt.timedelta(days=start.weekday())
         end = start + dt.timedelta(days=7)

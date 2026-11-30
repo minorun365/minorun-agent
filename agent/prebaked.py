@@ -2,13 +2,18 @@
 
 正本は knowledge/prebaked/<topic>.json（Claude Code が知識のまとめを読んで書く）。
 knowledge/tools/prebaked.py build が、知識の指紋が今と一致する話題だけをこのフォルダの prebaked.json へ写す。
+同じ中身を knowledge/tools/prebaked.py publish が S3 へ置く。イメージに入った版と S3 の版のうち、作った時刻（built）が
+新しい方を使うので、回答を直すだけなら Runtime を出し直さなくてよい。S3 を読めないときはイメージの版で答え続ける。
 深掘りの回答は親の質問に結び付けてあり、同じ会話で親を事前回答で答えた直後だけ使う。
 """
 
 import asyncio
 import datetime
 import json
+import os
 import random
+import threading
+import time
 from pathlib import Path
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
@@ -16,6 +21,53 @@ _PATH = Path(__file__).with_name("prebaked.json")
 _DATA = json.loads(_PATH.read_text()) if _PATH.exists() else {"first": {}, "follow": {}}
 FIRST: dict = _DATA["first"]
 FOLLOW: dict = _DATA["follow"]
+# いま持っている版を作った時刻（UTC の ISO 文字列。古い形式のファイルには無いので空＝いちばん古い扱い）と出どころ
+BUILT: str = _DATA.get("built", "")
+SOURCE = "image"
+
+BUCKET = os.environ.get("KNOWLEDGE_BUCKET", "")
+POINTER = "pack/prebaked/current.json"
+CHECK_EVERY = 60
+_lock = threading.Lock()
+_checked = 0.0
+_s3 = None
+
+
+def _client():
+    global _s3
+    if _s3 is None:
+        import boto3
+        from botocore.config import Config
+        # 回答の手前で呼ぶので、S3 が遅いときは早めに諦めてイメージの版で答える
+        _s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "us-west-2"),
+                           config=Config(connect_timeout=1, read_timeout=3, retries={"max_attempts": 1}))
+    return _s3
+
+
+def refresh(client=None, now=None):
+    """S3 に、いま持っている版より新しい事前回答があれば差し替える。確かめるのは入れ物ごとに1分に1回まで。"""
+    global FIRST, FOLLOW, BUILT, SOURCE, _checked
+    if not BUCKET:
+        return False
+    now = time.monotonic() if now is None else now
+    with _lock:
+        if _checked and now - _checked < CHECK_EVERY:
+            return False
+        _checked = now
+    try:
+        s3 = client or _client()
+        pointer = json.loads(s3.get_object(Bucket=BUCKET, Key=POINTER)["Body"].read())
+        if pointer["built"] <= BUILT:
+            return False
+        data = json.loads(s3.get_object(Bucket=BUCKET, Key=pointer["key"])["Body"].read())
+        if data["built"] != pointer["built"] or not isinstance(data["first"], dict) or not isinstance(data["follow"], dict):
+            raise ValueError("pointer and data disagree")
+    except Exception as e:
+        print(json.dumps({"prebaked_refresh_skip": type(e).__name__, "detail": str(e)[:200]}))
+        return False
+    FIRST, FOLLOW, BUILT, SOURCE = data["first"], data["follow"], data["built"], "s3"
+    print(json.dumps({"prebaked_refreshed": BUILT, "first": len(FIRST), "follow": len(FOLLOW)}))
+    return True
 
 # いまの用意した質問の回答（10/25〜10/26 の実測）は、最初の文字まで中央値4.0秒・約90字/秒で流れていた。
 FIRST_TEXT = (3.2, 4.8)

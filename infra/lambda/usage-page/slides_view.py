@@ -15,6 +15,7 @@ import re
 import urllib.parse
 
 import boto3
+import periods
 
 TABLE = os.environ.get("SLIDES_TABLE", "")
 BUCKET = os.environ.get("SLIDES_BUCKET", "")
@@ -119,13 +120,13 @@ API_PRICE = {"input": 4.00, "output": 20.00}
 
 
 def api_usd_by_hour(start, end):
-    """スライド作成機能が Claude API（Anthropic のクレジット）で払った Opus の費用を、日本時間の時台ごとに返す。
+    """スライド作成機能が Claude API（Anthropic のクレジット）で払った Opus の費用を、表示の時間帯の時台ごとに返す。
     AWS/Bedrock のメトリクスには載らないので、1本ごとの最後のログ行の usage（呼び出しごとのモデル）から足す。"""
     out = {}
     for ts, rec in _finals(start, end):
         usd = sum((u.get("input", 0) * API_PRICE["input"] + u.get("output", 0) * API_PRICE["output"]) / 1e6
                   for u in rec.get("usage") or [] if isinstance(u, dict) and u.get("model") == API_MODEL)
-        h = datetime.datetime.fromtimestamp(ts / 1000, JST).replace(minute=0, second=0, microsecond=0)
+        h = datetime.datetime.fromtimestamp(ts / 1000, periods.zone()).replace(minute=0, second=0, microsecond=0)
         out[h] = out.get(h, 0.0) + usd
     return out
 
@@ -159,7 +160,7 @@ def attach(jobs, rows):
     asked = [(owner(r), r) for r in rows if owner(r) and "make_slides" in (r.get("tools") or [])]
     used = set()
     for j in sorted(jobs, key=lambda x: x["at"]):
-        at = datetime.datetime.fromtimestamp(j["at"], JST)
+        at = datetime.datetime.fromtimestamp(j["at"], periods.zone())
         best = None
         for who, r in asked:
             if who != j["user"] or id(r) in used:
@@ -193,7 +194,7 @@ def totals(jobs, now):
 
 
 def _when(ts, multi):
-    t = datetime.datetime.fromtimestamp(ts, JST)
+    t = datetime.datetime.fromtimestamp(ts, periods.zone())
     head = f"{t.month}/{t.day}（{'月火水木金土日'[t.weekday()]}）" if multi else ""
     return head + t.strftime("%H:%M")
 
@@ -256,7 +257,7 @@ def panel(jobs, now, multi, mask, url, period_label):
     t = totals(jobs, now)
     sub = f'{t["count"]}本（できた {t["done"]}・作成中 {t["working"]}・失敗 {t["error"]}）・作成費 ${t["usd"]:.2f}（約{t["usd"] * 150:,.0f}円）'
     for j in jobs:
-        j["day"] = datetime.datetime.fromtimestamp(j["at"], JST).strftime("%Y-%m-%d")
+        j["day"] = datetime.datetime.fromtimestamp(j["at"], periods.zone()).strftime("%Y-%m-%d")
     body = "".join(card(j, now, multi, mask, url) for j in jobs) or f'<p class="note inline">{period_label}に作ったスライドはありません。</p>'
     return (f'<div class="card"><h2>作ったスライド<small>{sub}</small></h2>'
             f'<p class="legend">新しい順。サムネイルを押すとビューアが開きます。作成費はスライド作成機能の Opus のトークンだけの概算です。</p>'

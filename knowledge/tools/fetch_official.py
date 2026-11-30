@@ -21,6 +21,7 @@ def get(u):
 
 def main():
     seen, queue, changed = set(), list(START), []
+    (ROOT / "sources" / "cache").mkdir(parents=True, exist_ok=True)  # git に入れない置き場なので、消えていても作り直す
     while queue and len(seen) < 80:
         path = queue.pop(0)
         if path in seen:

@@ -197,3 +197,36 @@ if(links[0].o.attrs['aria-current']!=='true'||links[1].o.attrs['aria-current']||
 REAL_REGISTERED=m._registered_users
 REAL_ROWS=m._rows
 REAL_METRICS=m._metrics
+
+
+class ZoneTests(unittest.TestCase):
+    """右上の切り替えでラスベガス時間にしたとき、1日の区切りと時刻の表示がその時間帯になる。"""
+
+    def tearDown(self):
+        periods.use("jp")
+
+    def test_las_vegas_offsets_follow_us_dst(self):
+        lv = periods.LAS_VEGAS
+        utc = dt.timezone.utc
+        # re:Invent の会期（12月）は標準時 -8、夏は -7
+        self.assertEqual(dt.datetime(2026, 12, 1, 3, tzinfo=utc).astimezone(lv).hour, 19)
+        self.assertEqual(dt.datetime(2026, 7, 1, 3, tzinfo=utc).astimezone(lv).hour, 20)
+        # 2026 年の切り替わり：3/8 10:00 UTC と 11/1 9:00 UTC
+        self.assertEqual(dt.datetime(2026, 3, 8, 9, 59, tzinfo=utc).astimezone(lv).utcoffset(), dt.timedelta(hours=-8))
+        self.assertEqual(dt.datetime(2026, 3, 8, 10, tzinfo=utc).astimezone(lv).utcoffset(), dt.timedelta(hours=-7))
+        self.assertEqual(dt.datetime(2026, 11, 1, 8, 59, tzinfo=utc).astimezone(lv).utcoffset(), dt.timedelta(hours=-7))
+        self.assertEqual(dt.datetime(2026, 11, 1, 9, tzinfo=utc).astimezone(lv).utcoffset(), dt.timedelta(hours=-8))
+        self.assertEqual(dt.datetime(2026, 12, 1, tzinfo=lv).utcoffset(), dt.timedelta(hours=-8))
+
+    def test_day_bounds_in_las_vegas(self):
+        periods.use("lv")
+        self.assertEqual(periods.zone_label(), "ラスベガス時間")
+        now = dt.datetime(2026, 12, 2, 10, tzinfo=periods.JST).astimezone(periods.zone())  # LV は 12/1 17:00
+        _, start, end = periods.bounds(None, now, dt.datetime(2026, 10, 25, tzinfo=periods.JST))
+        self.assertEqual(start.date(), dt.date(2026, 12, 1))
+        self.assertEqual(start.astimezone(periods.JST), dt.datetime(2026, 12, 1, 17, tzinfo=periods.JST))
+        self.assertEqual(end, now)
+
+    def test_unknown_zone_falls_back_to_japan(self):
+        periods.use("xx")
+        self.assertEqual(periods.zone(), periods.JST)

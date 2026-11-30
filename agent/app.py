@@ -200,7 +200,7 @@ CONVERSATIONS: dict[str, Conversation] = {}
 
 def _warm_up():
     """会話ごとに新しい入れ物が立つので、最初の質問が来る前にツールの接続と控えの読み込みを済ませる。"""
-    for name, step in (("mcp", tools.mcp), ("catalog", catalog.snapshot),
+    for name, step in (("mcp", tools.mcp), ("catalog", catalog.snapshot), ("prebaked", prebaked.refresh),
                        ("claude_api", lambda: fallback.warm_up(MODEL_AUX_API))):
         try:
             step()
@@ -472,6 +472,7 @@ async def invoke(payload, context):
         model_question = _question_prompt(conv, question, memories) + (ANSWER_IN_ENGLISH if en else "")
         # 画像つきの質問は用意した回答を使わない（同じ文でも、聞いている中身は画像で変わる）。
         # 用意した回答は日本語なので、英語の画面でも使わない
+        await asyncio.to_thread(prebaked.refresh)
         pb = None if image or en else prebaked.lookup(question, getattr(conv, "last_prebaked", None))
         conv.last_prebaked = None
         if pb is not None:

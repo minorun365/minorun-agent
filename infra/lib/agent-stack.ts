@@ -105,6 +105,11 @@ export class AgentStack extends cdk.Stack {
       actions: ['s3:GetObject', 's3:PutObject'],
       resources: [`arn:${this.partition}:s3:::${props.knowledgeBucketName}/sessions/*`],
     }));
+    // 事前回答の新しい版（knowledge/tools/prebaked.py publish が置き、agent/prebaked.py の refresh が読む）
+    role.addToPolicy(new iam.PolicyStatement({
+      actions: ['s3:GetObject'],
+      resources: [`arn:${this.partition}:s3:::${props.knowledgeBucketName}/pack/*`],
+    }));
     // 現地からの速報（knowledge/tools/announce.py が書き、ツール get_announcements が読む）
     role.addToPolicy(new iam.PolicyStatement({
       actions: ['s3:GetObject'],

@@ -1,6 +1,7 @@
 """用意した質問の事前回答：完全一致で引く・同じ速さで流す・会話と記録へ本番どおり残す。"""
 import asyncio
 import importlib
+import json
 import random
 import threading
 import unittest
@@ -121,6 +122,78 @@ class Invoke(unittest.IsolatedAsyncioTestCase):
     async def test_map_is_attached(self):
         events, _, _ = await self.ask('会場同士は歩ける？')
         self.assertEqual(next(e for e in events if e['type'] == 'map')['id'], 'campus-map-2026')
+
+
+class _Body:
+    def __init__(self, data):
+        self._data = data
+
+    def read(self):
+        return self._data
+
+
+class _S3:
+    def __init__(self, objects):
+        self.objects, self.keys = objects, []
+
+    def get_object(self, Bucket, Key):
+        self.keys.append(Key)
+        if Key not in self.objects:
+            raise KeyError(Key)
+        return {'Body': _Body(json.dumps(self.objects[Key]).encode())}
+
+
+class Refresh(unittest.TestCase):
+    """イメージの版と S3 の版のうち、作った時刻が新しい方で答える。読めないときはイメージの版のまま。"""
+
+    def setUp(self):
+        patcher = mock.patch.multiple(prebaked, FIRST=FIRST, FOLLOW=FOLLOW, BUILT='2026-11-30T01:00:00Z', SOURCE='image',
+                                      BUCKET='bucket', _checked=0.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _s3(self, built, first=None):
+        data = {'built': built, 'first': first or {'新しい質問？': FIRST['機内で眠るコツは？']}, 'follow': {}}
+        return _S3({prebaked.POINTER: {'built': built, 'key': 'pack/prebaked/x.json'}, 'pack/prebaked/x.json': data})
+
+    def test_newer_s3_version_replaces_the_image_version(self):
+        self.assertTrue(prebaked.refresh(self._s3('2026-11-30T02:00:00Z'), now=100))
+        self.assertEqual(prebaked.lookup('新しい質問？')['kind'], 'first')
+        self.assertIsNone(prebaked.lookup('機内で眠るコツは？'))
+        self.assertEqual((prebaked.BUILT, prebaked.SOURCE), ('2026-11-30T02:00:00Z', 's3'))
+
+    def test_older_or_same_s3_version_is_ignored_without_reading_the_data(self):
+        for built in ('2026-11-29T23:00:00Z', '2026-11-30T01:00:00Z'):
+            s3 = self._s3(built)
+            prebaked._checked = 0.0
+            self.assertFalse(prebaked.refresh(s3, now=100))
+            self.assertEqual(s3.keys, [prebaked.POINTER])
+            self.assertEqual(prebaked.lookup('機内で眠るコツは？')['kind'], 'first')
+
+    def test_checks_at_most_once_a_minute(self):
+        s3 = self._s3('2026-11-29T23:00:00Z')
+        prebaked.refresh(s3, now=100)
+        prebaked.refresh(s3, now=130)
+        self.assertEqual(len(s3.keys), 1)
+        prebaked.refresh(s3, now=161)
+        self.assertEqual(len(s3.keys), 2)
+
+    def test_unreadable_or_broken_s3_keeps_the_image_version(self):
+        broken = _S3({prebaked.POINTER: {'built': '2026-11-30T03:00:00Z', 'key': 'pack/prebaked/x.json'},
+                      'pack/prebaked/x.json': {'built': '2026-11-30T02:00:00Z', 'first': {}, 'follow': {}}})
+        for s3 in (_S3({}), broken):
+            prebaked._checked = 0.0
+            with mock.patch('builtins.print'):
+                self.assertFalse(prebaked.refresh(s3, now=100))
+            self.assertEqual(prebaked.lookup('機内で眠るコツは？')['kind'], 'first')
+            self.assertEqual(prebaked.SOURCE, 'image')
+
+    def test_no_bucket_means_no_s3_call(self):
+        s3 = self._s3('2026-11-30T02:00:00Z')
+        with mock.patch.object(prebaked, 'BUCKET', ''):
+            self.assertFalse(prebaked.refresh(s3, now=100))
+        self.assertEqual(s3.keys, [])
+
 
 
 if __name__ == '__main__':
