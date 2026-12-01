@@ -75,13 +75,58 @@ def _call(name, args):
     return json.loads(text) if text.startswith("{") else {"text": text}
 
 
+KB_TEXT_LIMIT = 1500
+
+
+def _grams(text):
+    t = re.sub(r"\s+", "", text.lower())
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+# 時刻を聞く問い。こう聞かれたら、時刻（10:00 など）が書かれた行を優先して残す。
+# 語の重なりだけで選ぶと「まで」「って」のようなありふれた語を含む別の行が勝ち、開場時間の行が落ちる
+# （12/1「EXPOって何時からいつまでやってるん？」で、4,329字の塊の1,968字目にある開場時間の行が落ちた）
+TIME_QUESTION = re.compile(r"何時|いつ|時間|開場|開館|営業|閉ま|何分|when|what time|hours", re.I)
+CLOCK = re.compile(r"\d{1,2}[:：]\d{2}")
+
+
+def _focus(text, query, limit=KB_TEXT_LIMIT):
+    """長いチャンクは、先頭の見出しと、問いと重なる語の多い行を残して limit 字に収める。
+
+    事実は1行ずつ並んでいるので、先頭から切ると後ろの行の事実（例：3,500字のチャンクの1,700字目）が
+    問いにぴったりでも落ちる。行の順は元のまま保ち、間を飛ばした所には「…」を置く。"""
+    if len(text) <= limit:
+        return text
+    lines = text.split("\n")
+    q = _grams(query)
+    timely = bool(TIME_QUESTION.search(query))
+
+    def score(i):
+        return len(q & _grams(lines[i])) + (10 if timely and CLOCK.search(lines[i]) else 0)
+
+    scored = sorted(range(len(lines)), key=lambda i: (i > 1, -score(i), i))
+    keep, used = set(), 0
+    for i in scored:
+        if used + len(lines[i]) + 1 > limit:
+            continue
+        keep.add(i)
+        used += len(lines[i]) + 1
+    out, prev = [], -1
+    for i in sorted(keep):
+        if i != prev + 1:
+            out.append("…")
+        out.append(lines[i])
+        prev = i
+    return "\n".join(out)
+
+
 def _kb(target, query):
     data = _call(f"{target}___Retrieve", {"retrievalQuery": {"text": query}})
     rows = []
     # Gateway は8件返す。上位だけを渡し、毎問のトークンを減らす
     for r in data.get("retrievalResults", [])[:KB_RESULTS]:
         rows.append({"year": int(r.get("metadata", {}).get("year", 0)),
-                     "text": r.get("content", {}).get("text", "")[:1500]})
+                     "text": _focus(r.get("content", {}).get("text", ""), query)})
     return rows
 
 
@@ -103,6 +148,11 @@ def now() -> dict:
             "las_vegas": f"{lv:%Y-%m-%d}（{week[lv.weekday()]}） {lv:%H:%M}（{zone_label}）",
             "conference": phase,
             "conference_days": "11/30（月）〜12/4（金）、ラスベガス時間"}
+
+
+# 先頭の回だけ概要を全文で渡す。受付・持ち物・定員のような実務の案内は説明文の末尾に書かれることが多く、
+# 240字で切ると届かない（12/1、5Kの「正式な申し込みとゼッケンは Allegiant Stadium」が切れて、古い窓口を案内した）
+FULL_ABSTRACTS = 2
 
 
 @tool
@@ -139,7 +189,7 @@ def search_sessions(query: str = "", day: str = "", venue: str = "", session_typ
                     + "by_type は当たった全件の形式ごとの件数と最初の開始で、sessions に無い形式も"
                     "ここにあれば「無い」と言わず session_type で絞って引き直す。"
                     "same_time_without_query は語を外した同じ時間帯の全体で、「最初の回」「朝イチ」はこちらの first_start で答える",
-            "by_type": by_type, "sessions": [catalog.view(h) for h in hits]}
+            "by_type": by_type, "sessions": [catalog.view(h, full=n < FULL_ABSTRACTS) for n, h in enumerate(hits)]}
 
 
 @tool

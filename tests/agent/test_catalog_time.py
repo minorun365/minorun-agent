@@ -103,3 +103,24 @@ class SameTimeWithoutQuery(unittest.TestCase):
         self.assertEqual(out["same_time_without_query"]["by_type"]["Workshop"],
                          {"count": 2, "first_start": "2026-11-30 08:00"})
         self.assertNotIn("same_time_without_query", plain)
+
+
+class FullAbstractForTopHits(unittest.TestCase):
+    """先頭の回は概要を全文で渡す。実務の案内は説明文の末尾にあり、240字で切ると届かない（12/1 5Kの受付）"""
+
+    def test_top_hits_get_whole_abstract(self):
+        import tools
+
+        long = "Get ready for a 5K. " * 20 + "Official bibs and sign up will be at Allegiant Stadium."
+        snap = {"retrieved": "2026-12-01T16:00:00+09:00", "sessions": {s["code"]: s for s in [
+            {"code": f"ACT05{n}", "title": "5K Run", "abstract": long, "type": "Featured experience",
+             "times": [{"date": "2026-12-02", "start": f"0{6 + n}:30", "end": "", "room": "Allegiant Stadium",
+                        "utc_start": f"2026/12/02 1{4 + n}:30:00"}]} for n in range(3)]}}
+        fn = getattr(tools.search_sessions, "_tool_func", None) or tools.search_sessions.__wrapped__
+        with mock.patch.object(catalog, "snapshot", return_value=snap), \
+                mock.patch.object(catalog, "start_verify", return_value=None):
+            out = fn(query="5K")
+        abstracts = [s["abstract"] for s in out["sessions"]]
+        self.assertEqual(len(abstracts), 3)
+        self.assertTrue(all(a.endswith("Allegiant Stadium.") for a in abstracts[:tools.FULL_ABSTRACTS]))
+        self.assertEqual(len(abstracts[-1]), 240)

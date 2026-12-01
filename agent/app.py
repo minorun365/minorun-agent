@@ -37,6 +37,8 @@ from strands.models.bedrock import CacheConfig
 import attachments
 import catalog
 import fallback
+import link_check
+import tighten
 import link_preview
 import pack
 import prebaked
@@ -239,6 +241,38 @@ def _is_question(msg):
 
 def _text(msg):
     return "".join(c.get("text", "") for c in msg["content"]).split("\n\n[アプリが添えた会話の補助情報。", 1)[0]
+
+
+def _fix_links(conv, text, phase):
+    """回答のリンクを、指示文と会話（道具の結果を含む）にある URL と照らし合わせて直す。直したら新しい本文、無ければ None。"""
+    try:
+        # モデル自身の発言は数えない（書き損じた URL を「見た」ことにしてしまう）。道具の結果は user の発言に入っている
+        seen = link_check.known_urls(getattr(conv.agent, "system_prompt", None) or "",
+                                     [m.get("content") for m in getattr(conv.agent, "messages", []) if m.get("role") == "user"])
+        out, fixed, unverified = link_check.fix(text, seen)
+    except Exception as e:
+        print(json.dumps({"link_check_error": type(e).__name__, "detail": str(e)[:200]}))
+        return None
+    if unverified:
+        print(json.dumps({"link_unverified": unverified[:5], "phase": phase}, ensure_ascii=False))
+    if fixed:
+        print(json.dumps({"link_fixed": fixed[:5], "phase": phase}, ensure_ascii=False))
+        return out
+    return None
+
+
+def _shorten(conv, question, text, en):
+    """長すぎる回答を削る。削ったら新しい本文を返し、会話の最後の回答も同じ本文に差し替える
+    （長いまま履歴に残すと、次の回答がそれを見本にしてまた長くなる）。削らなければ None。"""
+    short = tighten.tighten(question, text, en)
+    if short is None:
+        return None
+    msgs = getattr(conv.agent, "messages", [])
+    last = msgs[-1] if msgs else None
+    if last and last.get("role") == "assistant" and not any("toolUse" in b for b in last.get("content", [])):
+        blocks = [b for b in last["content"] if "text" not in b]
+        last["content"] = [{"text": short}] + blocks
+    return short
 
 
 def _transcript(messages):
@@ -539,6 +573,12 @@ async def invoke(payload, context):
             yield {"type": "error", "message": SORRY_EN if en else SORRY}
         if not failed:
             kept = research.drop_preamble(answer, search_cut)
+            linked = _fix_links(conv, "".join(kept), "answer")
+            if linked is not None:
+                kept = [linked]
+            short = await asyncio.to_thread(_shorten, conv, question, "".join(kept), en)
+            if short is not None:
+                kept = [short]
             if kept is not answer:
                 answer = kept
                 yield {"type": "replace", "text": "".join(answer)}
@@ -571,6 +611,12 @@ async def invoke(payload, context):
                     raise ValueError("follow-up skipped research")
                 if not "".join(revised).strip():
                     raise ValueError("empty follow-up answer")
+                linked = _fix_links(conv, "".join(revised), "follow_up")
+                if linked is not None:
+                    revised = [linked]
+                short = await asyncio.to_thread(_shorten, conv, question, "".join(revised), en)
+                if short is not None:
+                    revised = [short]
                 answer = revised
                 research_audit["outcome"] = "replaced"
                 yield {"type": "replace", "text": "".join(answer)}
