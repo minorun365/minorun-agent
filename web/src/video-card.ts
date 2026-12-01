@@ -17,6 +17,8 @@ const DOC_TYPES = new Set(['application/pdf', 'application/vnd.openxmlformats-of
 export const isDoc = (f: { name?: string; type?: string }) => DOC_TYPES.has(f.type || '') || DOC_EXT.test(f.name || '');
 
 export const DOC_TOO_BIG = tr('資料が大きすぎます。40MB までのファイルを選んでください。', 'This file is too large. Please choose one up to 40 MB.');
+/** 何本かは作り始め、残りは今日の上限で作れなかったときの一言 */
+export { skippedText } from './jobs';
 const DOC_FAILED = tr('資料を送れませんでした。電波の良いところで、もう一度送ってください。', "The file couldn't be sent. Please try again where the signal is better.");
 const VIDEO_EN: Record<string, string> = {
   video_login: 'Please log in with Google to make a video from a document.',
@@ -27,9 +29,13 @@ const VIDEO_EN: Record<string, string> = {
 
 /** 札の文。資料の名前は途中で「…」に切れて読みにくいので出さず、1つの文にそろえる（2026-11-26 みのるん指示） */
 export const CHIP_LABEL = tr('この資料を3分の動画にする', 'Make a 3-minute video of this document');
+/** 資料を複数選んだときの札（2026-12-02 みのるん決定：まとめて頼める） */
+export const chipLabel = (n: number) => (n > 1 ? tr(`${n}つの資料をそれぞれ3分の動画にする`, `Make a 3-minute video of each of ${n} documents`) : CHIP_LABEL);
+/** 一度に選べる資料の数（1日の上限の中で数える。これは選びすぎの安全弁） */
+export const MAX_DOCS = 5;
 
 type Post = (body: Record<string, unknown>) => Promise<Response>;
-type Reply = { ok?: boolean; doc?: string; job?: string; url?: string; fields?: Record<string, string>; error?: string; message?: string };
+type Reply = { ok?: boolean; doc?: string; job?: string; url?: string; fields?: Record<string, string>; error?: string; message?: string; remaining?: number };
 
 async function ask(post: Post, body: Record<string, unknown>): Promise<Reply> {
   let res: Response;
@@ -42,8 +48,8 @@ async function ask(post: Post, body: Record<string, unknown>): Promise<Reply> {
   return data;
 }
 
-/** 資料を置き場へ送り、作り始めて、動画の番号を返す */
-export async function startVideo(post: Post, file: Blob, name: string, send: typeof fetch = fetch): Promise<string> {
+/** 資料を置き場へ送り、作り始めて、動画の番号と今日あと何本作れるかを返す */
+export async function startVideo(post: Post, file: Blob, name: string, send: typeof fetch = fetch): Promise<{ job: string; remaining: number | null }> {
   if (file.size > DOC_MAX_BYTES) throw new AttachError('too_big', DOC_TOO_BIG);
   const ticket = await ask(post, { docupload: true });
   if (!ticket.doc || !ticket.url || !ticket.fields) throw new AttachError('http', DOC_FAILED);
@@ -55,16 +61,17 @@ export async function startVideo(post: Post, file: Blob, name: string, send: typ
   if (!sent.ok) throw new AttachError('upload', DOC_FAILED);
   const started = await ask(post, { video: { doc: ticket.doc, name } });
   if (!started.job || !/^[A-Za-z0-9]{8,32}$/.test(started.job)) throw new AttachError('http', DOC_FAILED);
-  return started.job;
+  return { job: started.job, remaining: Number.isInteger(started.remaining) ? started.remaining! : null };
 }
 
-/** 作った動画の番号（新しい順）。ログインしていない人は、このブラウザの匿名IDで作った分 */
-export async function listVideos(post: Post): Promise<{ job: string; at: number }[]> {
+/** 作った動画の番号（新しい順）と、今日あと何本作れるか。ログインしていない人は、このブラウザの匿名IDで作った分 */
+export async function listVideos(post: Post): Promise<{ items: { job: string; at: number }[]; remaining: number | null }> {
   try {
     const res = await post({ videos: true });
-    const data = await res.json() as { videos?: { job: string; at: number }[] };
-    return (data.videos ?? []).filter((v) => /^[A-Za-z0-9]{8,32}$/.test(v.job) && Number.isFinite(v.at));
-  } catch { return []; }
+    const data = await res.json() as { videos?: { job: string; at: number }[]; remaining?: number };
+    return { items: (data.videos ?? []).filter((v) => /^[A-Za-z0-9]{8,32}$/.test(v.job) && Number.isFinite(v.at)),
+      remaining: Number.isInteger(data.remaining) ? data.remaining! : null };
+  } catch { return { items: [], remaining: null }; }
 }
 
 export const VIDEO_STEPS = EN ? ['Read', 'Script', 'Voice', 'Video'] : ['資料を読む', '台本を書く', '声を録る', '動画にまとめる'];
@@ -148,7 +155,7 @@ const when = (at: number) => {
 };
 
 /** メニューの「作った動画」。各動画の status.json を読んで、題と表紙を出す */
-export async function videosList(items: { job: string; at: number }[], fetcher: typeof fetch = fetch.bind(window)): Promise<HTMLElement> {
+export async function videosList(items: { job: string; at: number }[], fetcher: typeof fetch = fetch.bind(window), remaining: number | null = null): Promise<HTMLElement> {
   const box = document.createElement('div');
   box.className = 'myslides myvideos';
   const rows = await Promise.all(items.map(async (it) => {
@@ -158,10 +165,10 @@ export async function videosList(items: { job: string; at: number }[], fetcher: 
     const d = `<span class="d">${when(it.at)}</span>`;
     if (s?.stage === 'done') return `<li><a href="${esc(base)}" target="_blank" rel="noopener"><img src="${esc(base)}poster.jpg" alt="" width="64" height="36"><span class="t">${esc(s.title || tr('解説動画', 'Video'))}</span></a>${d}</li>`;
     if (s?.stage === 'error') return `<li><span class="t mut">${tr('作れませんでした', 'Failed')}</span>${d}</li>`;
-    if (s && Date.now() / 1000 - it.at < VIDEO_GIVE_UP_MS / 1000) return `<li class="working"><span class="ph"><i></i></span><span class="t"><b>${tr('作成中…', 'Making…')}</b><small>${esc(videoLine(s))}</small></span>${d}</li>`;
+    if (s && Date.now() / 1000 - it.at < VIDEO_GIVE_UP_MS / 1000) return `<li class="working"><span class="ph"><i></i></span><span class="t"><b>${s.name ? esc(s.name) : tr('作成中…', 'Making…')}</b><small>${s.name ? tr('作成中・', 'Making · ') : ''}${esc(videoLine(s))}</small></span>${d}</li>`;
     return '';
   }));
   const list = rows.filter(Boolean);
-  collapsible(box, 'videos', tr('作った動画', 'Your videos'), list);
+  collapsible(box, 'videos', tr('作った動画', 'Your videos'), list, remaining == null ? '' : tr(`今日はあと${remaining}本`, `${remaining} more today`));
   return box;
 }

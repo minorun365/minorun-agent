@@ -93,7 +93,8 @@ export class SlidesStack extends cdk.Stack {
       actions: ['s3:ListBucket'], resources: [this.bucket.bucketArn],
       conditions: { StringLike: { 's3:prefix': ['work/*'] } },
     }));
-    workerRole.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:UpdateItem'], resources: [this.quota.tableArn] }));
+    // GetItem は同時に作る本数の枠で「作ったスライド」の一覧を読むため（2026-12-02）
+    workerRole.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:UpdateItem', 'dynamodb:GetItem'], resources: [this.quota.tableArn] }));
     workerRole.addToPolicy(new iam.PolicyStatement({
       actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
       resources: [

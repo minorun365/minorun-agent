@@ -134,6 +134,18 @@ export function parseSlidesList(sse: string): SlidesItem[] {
   return [];
 }
 
+/** 先読みの返事から、今日あと何本作れるか（2026-12-02）。無ければ null */
+export function parseSlidesRemaining(sse: string): number | null {
+  for (const line of sse.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    try {
+      const ev = JSON.parse(line.slice(5).trim());
+      if (ev.type === 'slides_list' && Number.isInteger(ev.remaining) && ev.remaining >= 0) return ev.remaining;
+    } catch { /* 読めない行は飛ばす */ }
+  }
+  return null;
+}
+
 /** 作り始めて WORKING_MINUTES 分以内なら、まだ作っている途中の可能性がある */
 export const maybeWorking = (item: SlidesItem, now = Date.now()) => now / 1000 - item.at < GIVE_UP_MS / 1000;
 
@@ -168,13 +180,13 @@ export function badgeOf(items: SlidesItem[], status: (job: string) => SlidesStat
 export const COLLAPSED = 2;
 const opened = new Set<string>();
 export const closeLists = () => opened.clear();
-export function collapsible(box: HTMLElement, kind: string, heading: string, rows: string[]) {
-  if (!rows.length) return;
+export function collapsible(box: HTMLElement, kind: string, heading: string, rows: string[], note = '') {
+  if (!rows.length && !note) return;
   const rest = rows.length - COLLAPSED;
   const isOpen = () => opened.has(kind);
   const label = () => (isOpen() ? tr('たたむ', 'Show less') : tr(`ほか${rest}件を見る`, `Show ${rest} more`));
   box.classList.toggle('open', isOpen());
-  box.innerHTML = `<p class="mh">${heading}</p><ul>${rows.join('')}</ul>`
+  box.innerHTML = `<p class="mh">${heading}${note ? `<span class="left">${esc(note)}</span>` : ''}</p><ul>${rows.join('')}</ul>`
     + (rest > 0 ? `<button type="button" class="mmore" aria-expanded="${isOpen()}">${label()}</button>` : '');
   const btn = box.querySelector<HTMLButtonElement>('.mmore');
   btn?.addEventListener('click', (e) => {
@@ -186,7 +198,7 @@ export function collapsible(box: HTMLElement, kind: string, heading: string, row
   });
 }
 
-export function slidesList(items: SlidesItem[], status: (job: string) => SlidesStatus | null | undefined, unseen: Set<string> = new Set(), now = Date.now()): HTMLElement {
+export function slidesList(items: SlidesItem[], status: (job: string) => SlidesStatus | null | undefined, unseen: Set<string> = new Set(), now = Date.now(), remaining: number | null = null): HTMLElement {
   const box = document.createElement('div');
   box.className = 'myslides';
   const rows: string[] = [];
@@ -202,12 +214,14 @@ export function slidesList(items: SlidesItem[], status: (job: string) => SlidesS
       rows.push(`<li><span class="t mut">${tr('作れませんでした', 'Failed')}</span>${d}</li>`);
     } else if (kind === 'working') {
       const step = esc(progressLine(s!));
-      rows.push(`<li class="working"><span class="ph"><i></i></span><span class="t"><b>${tr('作成中…', 'Making…')}</b><small>${step}</small></span>${d}</li>`);
+      // 受付で付けた名前（記事のドメイン・テーマ）を出し、作成中が何本並んでも見分けられるようにする（2026-12-02）
+      const label = (s as SlidesStatus & { label?: string })?.label;
+      rows.push(`<li class="working"><span class="ph"><i></i></span><span class="t"><b>${label ? esc(label) : tr('作成中…', 'Making…')}</b><small>${label ? tr('作成中・', 'Making · ') : ''}${step}</small></span>${d}</li>`);
     } else if (kind === 'checking') {
       rows.push(`<li><span class="t mut">${tr('確かめています…', 'Checking…')}</span>${d}</li>`);
     }
   }
-  collapsible(box, 'slides', tr('作ったスライド', 'Your slides'), rows);
+  collapsible(box, 'slides', tr('作ったスライド', 'Your slides'), rows, remaining == null ? '' : tr(`今日はあと${remaining}本`, `${remaining} more today`));
   return box;
 }
 
@@ -219,6 +233,8 @@ export const seenBefore = (job: string) => readSeen().includes(job);
 /** 作ったスライドの状態を見張る。作成中のものだけ3秒おきに status.json を見て、変わったら onChange を呼ぶ */
 export class SlidesTracker {
   items: SlidesItem[] = [];
+  /** 今日あと何本作れるか（先読みと受付の返事から。分からなければ null） */
+  remaining: number | null = null;
   private status = new Map<string, SlidesStatus | null>();
   private polling = new Set<string>();
   /** できたのに、まだメニューで見ていないもの（作り始めて1時間以内だけ） */

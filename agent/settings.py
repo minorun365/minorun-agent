@@ -10,6 +10,9 @@ REGION = os.environ.get("AWS_REGION", "us-west-2")
 MODEL_MAIN = os.environ.get("MODEL_MAIN", "global.anthropic.claude-sonnet-5-5")
 # 回答は Claude API のこのモデルを先に使う（使えないときは MODEL_MAIN の Bedrock。agent/fallback.py）
 MODEL_MAIN_API = os.environ.get("MODEL_MAIN_API", "claude-sonnet-5-5")
+# 画面の Ergo のスイッチを入れた会話だけ、回答をこのモデルで答える（Claude との比べ比べ用。2026-12-02 みのるん決定：
+# 混んでも Claude へ逃がさない。Ergo は US と Global の推論プロファイルだけで、Runtime のある us-west-2 は us. を使う）
+MODEL_ERGO = os.environ.get("MODEL_ERGO", "us.amazon.ergo-1.0")
 MODEL_AUX = os.environ.get("MODEL_AUX", "global.anthropic.claude-haiku-5-5")
 MODEL_AUX_API = os.environ.get("MODEL_AUX_API", "claude-haiku-5-5")
 # 回答の考える量（low / medium）。待ち時間と答えの質で決める

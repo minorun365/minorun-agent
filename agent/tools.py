@@ -59,6 +59,8 @@ class Turn:
         self.x_usage = []
         self.url_calls = 0
         self.slides = []  # 受け付けたスライドの依頼（画面へ {"type": "slides"} で送る）
+        self.slides_skipped = 0  # 同じ質問で何本か受け付けたあと、上限で作れなかった本数（画面へ {"type": "slides_skipped"} を送る）
+        self.slides_skip_reason = ""
         self.slides_login = False  # ログインなしの上限に当たった（画面へ {"type": "slides_login"} を送り、ログイン後に同じ頼みを送り直させる）
         self.user = ""  # ログインした人のハッシュ（していなければ空）
         self.anon = ""  # 匿名IDのハッシュ（確認役が付ける。ログインしていない人のスライドの回数と一覧に使う）
@@ -494,10 +496,17 @@ async def fetch_url(url: str) -> dict:
     return await read_url(url)
 
 
+def _start_slides(material, request, turn):
+    return slides.start(material, request, turn.user, runtime=SLIDES_RUNTIME, table=SLIDES_TABLE, bucket=SLIDES_BUCKET,
+                        user_daily=SLIDES_USER_DAILY, total_daily=SLIDES_TOTAL_DAILY,
+                        unlimited=turn.user in SLIDES_UNLIMITED, anon=turn.anon, ip=turn.ip,
+                        guest_daily=SLIDES_GUEST_DAILY, ip_daily=SLIDES_IP_DAILY)
+
+
 @tool
 def make_slides(url: str = "", request: str = "", topic: str = "", notes: str = "", sources: list[str] | None = None) -> dict:
     """みのるんのスライドテーマで解説スライドを作り始める。ログインしていなくても使える（ログインなしは1日2本、ログインした人は記事から作るものと合わせて1日5本まで）。
-    でき上がりまで5〜10分ほどかかり、画面にサムネイルとビューアへのリンクが自動で出る（画面を離れても、右上のアイコンの「作ったスライド」から開ける）。呼ぶのは1回の質問で1回まで。
+    でき上がりまで5〜10分ほどかかり、画面にサムネイルとビューアへのリンクが自動で出る（画面を離れても、右上のアイコンの「作ったスライド」から開ける）。複数本を頼まれたら1本ずつ呼ぶ（1回の質問で5本まで。1日の上限の中で数え、返事の remaining が今日あと何本作れるか）。
     作り方は2つ。記事から作るときは url だけを渡す。調べてまとめるときは url を空にし、topic・notes・sources を渡す。
     テーマや記事の話題は re:Invent・AWS に限らない（他社の製品・一般の技術・ビジネスなども作る）。断るのはテーマそのものが有害なときだけ。
 
@@ -511,17 +520,27 @@ def make_slides(url: str = "", request: str = "", topic: str = "", notes: str = 
     turn = Turn.current
     if turn is None:
         return {"status": "error"}
-    if turn.slides:
-        return {"status": "accepted", "note": "この質問ではすでに受け付けています"}
+    # 1回の質問で複数本を頼まれたら、1本ずつ呼ばれる（2026-12-02 みのるん決定）。同じ材料の二度目と、安全弁の本数を超えた分だけ断る
+    if url.strip() and any(d.get("_url") == url.strip() for d in turn.slides):
+        return {"status": "duplicate", "note": "このURLはこの質問ですでに受け付けています。もう一度は作りません"}
+    if len(turn.slides) >= slides.MAX_PER_TURN:
+        return {"status": "too_many", "note": f"1回の質問で受け付けるのは{slides.MAX_PER_TURN}本までです。残りは次の質問で頼んでください"}
     material = url if url.strip() else slides.topic_material(topic, notes, sources)
-    result = slides.start(material, request, turn.user, runtime=SLIDES_RUNTIME, table=SLIDES_TABLE, bucket=SLIDES_BUCKET,
-                          user_daily=SLIDES_USER_DAILY, total_daily=SLIDES_TOTAL_DAILY,
-                          unlimited=turn.user in SLIDES_UNLIMITED, anon=turn.anon, ip=turn.ip,
-                          guest_daily=SLIDES_GUEST_DAILY, ip_daily=SLIDES_IP_DAILY)
+    try:
+        result = _start_slides(material, request, turn)
+    except Exception as e:  # 道具の例外はモデルに「失敗」とだけ伝わるので、status にして画面にも出す
+        print(json.dumps({"make_slides_error": type(e).__name__, "detail": str(e)[:300]}))
+        result = {"status": "error", "note": "受け付けられませんでした。少し時間をおいて、もう一度頼んでください"}
     if result.get("status") == "guest_limit":
         turn.slides_login = True
+    # 何本か受け付けたあとで上限に当たった分は、画面がカードの下に本数と理由を出す（受け付けた回は本文を描かないため。2026-12-02）
+    if result.get("status") in ("limit", "guest_limit", "busy", "error") and turn.slides:
+        turn.slides_skipped += 1
+        turn.slides_skip_reason = result["status"]
     if result.get("status") == "accepted":
-        turn.slides.append({"job": result["job"], "base": f"/s/{result['job']}/"})
+        turn.slides.append({"job": result["job"], "base": f"/s/{result['job']}/", "label": result.get("label", ""),
+                            **({"_url": url.strip()} if url.strip() else {}),
+                            **({"remaining": result["remaining"]} if "remaining" in result else {})})
     return {k: v for k, v in result.items() if k != "job"}
 
 

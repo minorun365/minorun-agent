@@ -17,6 +17,9 @@ RATES = {
     "global.anthropic.claude-haiku-5-5": (.10, .50, .01, .125),
     "claude-sonnet-5-5": (2, 10, .10, 2.50),
     "claude-haiku-5-5": (.10, .50, .01, .125),
+    # Amazon Ergo（US の推論プロファイル。2026-12-02 モデルカードで確認。キャッシュ書き込みは30分の TTL）
+    "us.amazon.ergo-1.0": (1.10, 3.30, .033, 1.375),
+    "global.amazon.ergo-1.0": (1, 3, .03, 1.25),
 }
 KEYS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens")
 REVISION = hashlib.sha256(b"".join(p.name.encode() + p.read_bytes()

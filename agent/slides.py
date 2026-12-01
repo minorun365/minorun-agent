@@ -9,6 +9,7 @@
 import datetime
 import ipaddress
 import json
+import random
 import secrets
 import threading
 import time
@@ -56,18 +57,51 @@ def _count(table, limits):
                            "ConditionExpression": "attribute_not_exists(n) OR n < :lim",
                            "ExpressionAttributeValues": {":one": {"N": "1"}, ":lim": {"N": str(limit)},
                                                          ":exp": {"N": str(expires)}}}}
-    try:
-        _client("dynamodb").transact_write_items(TransactItems=[item(pk, lim) for pk, lim in limits])
-        return None
-    except _client("dynamodb").exceptions.TransactionCanceledException as e:
-        reasons = [r.get("Code") for r in e.response.get("CancellationReasons", [])]
-        for i, code in enumerate(reasons):
-            if code == "ConditionalCheckFailed":
-                return i
-        raise
+    # 1回の質問で複数本を頼まれると、道具が同時に呼ばれて同じ行（その人の今日・全体の今日）へ同時に書く。
+    # DynamoDB は同じ行への同時のトランザクションを TransactionConflict で取り消すので、少し待ってやり直す（2026-12-02 本番で3本目が落ちた）
+    for attempt in range(CONFLICT_RETRIES + 1):
+        try:
+            _client("dynamodb").transact_write_items(TransactItems=[item(pk, lim) for pk, lim in limits])
+            return None
+        except _client("dynamodb").exceptions.TransactionCanceledException as e:
+            reasons = [r.get("Code") for r in e.response.get("CancellationReasons", [])]
+            for i, code in enumerate(reasons):
+                if code == "ConditionalCheckFailed":
+                    return i
+            if "TransactionConflict" not in reasons or attempt == CONFLICT_RETRIES:
+                raise
+            _sleep(0.05 + random.random() * 0.25 * (attempt + 1))
+
+
+CONFLICT_RETRIES = 6
+_sleep = time.sleep
 
 
 MAX_SOURCES = 5
+# 1回の質問で受け付ける本数の上限（2026-12-02 みのるん決定：1回ごとの縛りはやめ、1日の本数と同時に作る枠で絞る。
+# これは指示の取り違えで道具が回り続けないための安全弁で、1日の上限より多くはしない）
+MAX_PER_TURN = 5
+
+
+def label_of(material):
+    """一覧で1本ずつ見分けるための名前。記事はドメイン、調べてまとめるものはテーマ（完成したら題に替わる）"""
+    if isinstance(material, str):
+        host = (urllib.parse.urlparse(material.strip()).hostname or "").removeprefix("www.")
+        return f"{host} の記事"[:60] if host else "記事"
+    return str((material or {}).get("topic") or "")[:60]
+
+
+def remaining(table, user, anon, *, user_daily, guest_daily, unlimited=False):
+    """今日あと何本作れるか（その人の分だけ。全体の上限は数えない）。数えない人・読めないときは None"""
+    if unlimited or not table or not (user or anon):
+        return None
+    pk, limit = (f"user#{user}#{_today()}", user_daily) if user else (f"guest#{anon}#{_today()}", guest_daily)
+    try:
+        item = _client("dynamodb").get_item(TableName=table, Key={"pk": {"S": pk}}).get("Item") or {}
+    except Exception as e:
+        print(json.dumps({"slides_remaining_error": type(e).__name__}))
+        return None
+    return max(0, limit - int(item.get("n", {}).get("N", "0")))
 NOTES_MIN, NOTES_MAX = 300, 8000
 
 
@@ -161,20 +195,24 @@ def start(material, request, user, *, runtime, table, bucket, user_daily, total_
         return {"status": "guest_limit",
                 "note": f"ログインなしで作れる今日の分（1日{guest_daily}本）は使い切りました。{guest_note(guest_daily, user_daily)}"}
     job = secrets.token_urlsafe(12).replace("-", "a").replace("_", "b")
+    label = label_of(material)
     _client("s3").put_object(Bucket=bucket, Key=f"s/{job}/status.json", ContentType="application/json",
                              CacheControl="no-cache, max-age=0",
-                             Body=json.dumps({"stage": "queued", "kind": kind, "at": int(time.time())}).encode())
+                             Body=json.dumps({"stage": "queued", "kind": kind, "label": label, "at": int(time.time())},
+                                             ensure_ascii=False).encode())
     who = owner(user, anon)
-    body = {"job": job, **payload, "ask": str(request)[:300], "user": who,
+    body = {"job": job, **payload, "ask": str(request)[:300], "user": who, "label": label,
             # 数えた回数の鍵。スライド作成機能が作れなかったときに、これを1つずつ戻す
             **({"counted": [pk for pk, _ in limits]} if counting else {})}
     # スライド作成機能の入れ物の立ち上げに20秒ほどかかるので、呼び出しは裏で行い、回答を待たせない
     _spawn(_launch, runtime, body, table, bucket)
     _remember(table, who, job)
     print(json.dumps({"slides_job": job, "kind": kind, "user": who, **({"unlimited": True} if not counting else {})}))
+    left = remaining(table, user, anon, user_daily=user_daily, guest_daily=guest_daily, unlimited=not counting)
+    extra = {"label": label, **({"remaining": left} if left is not None else {})}
     if user:
-        return {"status": "accepted", "job": job, "note": "5〜10分ほどででき上がります。画面を離れても、右上のアイコンの「作ったスライド」から開けます"}
-    return {"status": "accepted", "job": job,
+        return {"status": "accepted", "job": job, **extra, "note": "5〜10分ほどででき上がります。画面を離れても、右上のアイコンの「作ったスライド」から開けます"}
+    return {"status": "accepted", "job": job, **extra,
             "note": "5〜10分ほどででき上がります。この画面で待つか、あとで同じブラウザで開き直すと右上のアイコンの「作ったスライド」から開けます。"
                     "待つ間にGoogleでログインしておくと、どの端末からでも開けます"}
 

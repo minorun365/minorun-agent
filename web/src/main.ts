@@ -5,6 +5,7 @@
 import { CLOCKS, DAILY_LIMIT_TEXT, GREET_EN } from './pack-text';
 import './surprises.css';
 import { ChatTransport, TransportError as Refused, type Incident } from './transport';
+import { ERGO, switchModel } from './model-switch';
 import { characterGift, previewGift, type LinkPreview } from './link-preview';
 import { bookGift } from './book-preview';
 import { POSES, PoseDirector, PosePicker, type Pose } from './poses';
@@ -17,12 +18,13 @@ import { bindSubmitButton } from './submit-button';
 import { accessToken, handleRedirect, login, logout, profile } from './auth';
 import { saveCarryover, takeCarryover, type LastTurn, type Pending } from './carryover';
 import { AttachError, shrink, upload } from './attach';
-import { closeLists, parseSlidesList, seenBefore, loginContinueBox, slidesCard, slidesList, SlidesTracker } from './slides-card';
+import { closeLists, parseSlidesList, parseSlidesRemaining, seenBefore, loginContinueBox, slidesCard, slidesList, SlidesTracker } from './slides-card';
 import { SlidesStrip } from './slides-strip';
-import { CHIP_LABEL, isDoc, listVideos, startVideo, videoCard, videosList } from './video-card';
+import { batchCard, remainingLine, skippedText, workingBases } from './jobs';
+import { chipLabel, isDoc, listVideos, MAX_DOCS, startVideo, videoCard, videosList } from './video-card';
 import { EN, switchLang, tr } from './i18n';
 import { REFUSED_EN } from './transport';
-import { OFFER_CHIP, OFFER_REQUEST, PLACEHOLDER, SLIDES_PLACEHOLDER, SLIDES_STARTER, slidesRequest, wantsSlidesHint, withOfferChip, withSlidesStarter } from './slides-hint';
+import { OFFER_CHIP, OFFER_REQUEST, PLACEHOLDER, SLIDES_PLACEHOLDER, SLIDES_STARTER, slidesRequest, slidesShareFor, wantsSlidesHint, withOfferChip, withSlidesStarter } from './slides-hint';
 
 interface MapShown { src: string; alt: string; caption: string; alt_en?: string; caption_en?: string; width: number; height: number; source_url: string }
 type AgentEvent =
@@ -33,8 +35,9 @@ type AgentEvent =
   | { type: 'replace'; text: string }
   | ({ type: 'preview' } & LinkPreview)
   | ({ type: 'map' } & MapShown)
-  | { type: 'slides'; job: string; base: string }
+  | { type: 'slides'; job: string; base: string; label?: string; remaining?: number }
   | { type: 'slides_offer' }
+  | { type: 'slides_skipped'; count: number; reason: string }
   | { type: 'slides_login' }
   | { type: 'catalog_update'; at: string; lines: string[] }
   | { type: 'suggest'; items: string[] }
@@ -61,6 +64,14 @@ langBtn.addEventListener('click', () => {
   langBtn.classList.toggle('on', !EN); langBtn.setAttribute('aria-checked', String(!EN));
   // つまみが動いたのを見せてから読み込み直す
   setTimeout(() => switchLang(EN ? 'ja' : 'en'), 220);
+});
+// ---- 答えるモデル：English の隣の Ergo のスイッチ（2026-12-02 みのるん選定のA案）。切り替えると新しい会話になる ----
+const ergoBtn = $<HTMLButtonElement>('#ergo');
+ergoBtn.setAttribute('aria-checked', String(ERGO));
+ergoBtn.classList.toggle('on', ERGO);
+ergoBtn.addEventListener('click', () => {
+  ergoBtn.classList.toggle('on', !ERGO); ergoBtn.setAttribute('aria-checked', String(!ERGO));
+  setTimeout(() => switchModel(!ERGO), 220);
 });
 if (EN) {
   document.documentElement.lang = 'en';
@@ -435,10 +446,13 @@ function renderSuggest(list: string[], retry = false, via: Via = 'starter') {
 }
 
 // ---- 画像の添付：1枚だけ。選んだ時点で縮めておき、送るときに置き場へ上げる ----
-const clip = $('#clip'), fileInput = $<HTMLInputElement>('#file'), attachBox = $('#attach'), attachImg = $<HTMLImageElement>('#attachImg');
+const clip = $('#clip');
+// Ergo は画像を読めないので、Ergo の会話では添付ボタンを隠す
+if (ERGO) clip.style.display = 'none';
+const fileInput = $<HTMLInputElement>('#file'), attachBox = $('#attach'), attachImg = $<HTMLImageElement>('#attachImg');
 const NO_TEXT = tr('この画像について教えてください', 'Tell me about this image');
 let attached: Blob | null = null, picking = false;
-const canSend = () => q.value.trim().length > 0 || !!attached || !!attachedDoc;
+const canSend = () => q.value.trim().length > 0 || !!attached || attachedDocs.length > 0;
 function setAttached(blob: Blob | null) {
   if (attachImg.src) URL.revokeObjectURL(attachImg.src);
   attached = blob;
@@ -447,10 +461,11 @@ function setAttached(blob: Blob | null) {
   sendBtn.classList.toggle('on', canSend());
   relayout();
 }
-async function pickImage(file: Blob | null | undefined) {
+async function pickImage(file: Blob | null | undefined, more: File[] = []) {
   if (!file) return;
-  // 資料（PDF・PPTX）は縮めずに持っておき、「3分の動画にする」の札を出す
-  if (file instanceof File && isDoc(file)) { setAttached(null); setDoc(file); return; }
+  // 資料（PDF・PPTX）は縮めずに持っておき、「3分の動画にする」の札を出す。複数選ばれたら資料だけを全部持つ（2026-12-02）
+  const docs = [file, ...more].filter((f): f is File => f instanceof File && isDoc(f));
+  if (docs.length) { setAttached(null); setDoc(docs.slice(0, MAX_DOCS)); return; }
   setDoc(null);
   try { setAttached(await shrink(file)); }
   catch (e) { setAttached(null); notice.textContent = e instanceof AttachError ? e.message : NOTICE; setTimeout(() => { notice.textContent = NOTICE; }, 4000); }
@@ -459,7 +474,7 @@ const NOTICE = notice.textContent ?? '';
 // ファイルを選ぶ画面を開くと入力欄からフォーカスが外れる。その間は入力を閉じない
 clip.addEventListener('pointerdown', (e) => { e.preventDefault(); picking = true; });
 clip.addEventListener('click', () => { picking = true; fileInput.click(); });
-fileInput.addEventListener('change', () => { picking = false; void pickImage(fileInput.files?.[0]); fileInput.value = ''; });
+fileInput.addEventListener('change', () => { picking = false; const files = Array.from(fileInput.files ?? []); void pickImage(files[0], files.slice(1)); fileInput.value = ''; });
 fileInput.addEventListener('cancel', () => { picking = false; });
 $('#attachDrop').addEventListener('click', () => setAttached(null));
 q.addEventListener('paste', (e) => {
@@ -469,26 +484,27 @@ q.addEventListener('paste', (e) => {
 // ---- 資料から解説動画（2026-11-26 みのるん選定の案C）：添付ボタンで PDF・PPTX を選ぶと札を出し、押すと作り始める ----
 // 動画はスライドと同じくログインなしでも作れる（11/27〜。1日2本・同じIPから30本）。ログインしていない人の作成中のカードには、ログインの案内を添える
 const docChip = $('#docChip'), docGo = $<HTMLButtonElement>('#docGo');
-let attachedDoc: File | null = null;
-function setDoc(file: File | null) {
-  attachedDoc = file;
-  docChip.hidden = !file;
-  if (file) {
+let attachedDocs: File[] = [];
+function setDoc(files: File[] | null) {
+  attachedDocs = files ?? [];
+  const on = attachedDocs.length > 0;
+  docChip.hidden = !on;
+  if (on) {
     slideChip.hidden = true;
-    docGo.textContent = CHIP_LABEL;
+    docGo.textContent = chipLabel(attachedDocs.length);
   }
-  clip.classList.toggle('has', !!file || !!attached);
+  clip.classList.toggle('has', on || !!attached);
   sendBtn.classList.toggle('on', canSend());
   relayout();
 }
 docChip.addEventListener('pointerdown', (e) => e.preventDefault());
 docGo.addEventListener('click', () => {
-  if (!attachedDoc) return;
-  void makeVideo(attachedDoc, docGo);
+  if (!attachedDocs.length) return;
+  void makeVideo(attachedDocs, docGo);
 });
 $('#docDrop').addEventListener('click', () => setDoc(null));
 const submitTyped = () => {
-  if (attachedDoc) { docGo.click(); return; }
+  if (attachedDocs.length) { docGo.click(); return; }
   if (!canSend()) return;
   const text = q.value.trim() || NO_TEXT;
   send(slidesMode && wantsSlidesHint(text) ? slidesRequest(text) : text, q, 'typed');
@@ -529,7 +545,7 @@ function openSlidesCompose() { setSlidesMode(true); openCompose(); }
 let lastTurn: LastTurn | null = null;
 const pendingLogin: Pending | null = null;
 function renderSlideChip() {
-  const show = has('composing') && !attached && !attachedDoc && wantsSlidesHint(q.value);
+  const show = has('composing') && !attached && !attachedDocs.length && wantsSlidesHint(q.value);
   if (slideChip.hidden !== !show) { slideChip.hidden = !show; relayout(); }
 }
 slideChip.addEventListener('pointerdown', (e) => e.preventDefault());
@@ -588,7 +604,8 @@ async function postChat(body: Record<string, unknown>, signal?: AbortSignal) {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'x-anon-id': anonId, ...(await authHeader()),
       'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': sessionId },
-    body: JSON.stringify(body),
+    // Ergo のスイッチを入れたタブは、先読みも質問も model を添える（確認役が Runtime へ通し、回数を別枠で数える）
+    body: JSON.stringify(ERGO && !body.client_error ? { ...body, model: 'ergo' } : body),
   });
   if (body.warmup && response.status === 403) {
     const data = await response.clone().json().catch(() => ({}));
@@ -659,8 +676,10 @@ async function send(text: string, fromEl?: HTMLElement, via: Via = 'link', retry
   cancelIdle(); busy = true; lastText = text; lastVia = via;
   stage.classList.add('busy', 'started'); greet.classList.remove('on');
   // 作成中のカードが出ていたら、消える前にその位置から上の帯へ移す
+  // 1本のカードも、まとめて頼んだカードも、作成中の分は全部帯へ移す（帯に前から載っている分は残る）
   const making = bubble.classList.contains('on') ? answer.querySelector<HTMLElement>('.slides-card.working') : null;
-  if (making?.dataset.base) strip.show(making.dataset.base, making.getBoundingClientRect());
+  const moving = bubble.classList.contains('on') ? workingBases(answer) : [];
+  if (moving.length) strip.show(moving, making?.getBoundingClientRect());
   bubble.classList.remove('on'); stage.classList.remove('answering', 'composing');
   q.blur(); q.value = ''; q.style.height = 'auto'; sendBtn.classList.remove('on');
   // 入力欄を空にしたら「この記事をスライドにする」の札も隠す。残すと、次に「返信する」で入力欄を開いたときに空の欄の上へ古い札が出る
@@ -677,6 +696,7 @@ async function send(text: string, fromEl?: HTMLElement, via: Via = 'link', retry
   let followingUp = false, showingMap = false;
   // スライドを受け付けた回は、目安・進み具合・ログインをカードが伝えるので、同じことを言う本文は出さない（D案）
   let slidesHere = false;
+  let slidesLeft: number | null = null; // 今日あと何本作れるか（受付の返事から）
   let linkPreview: LinkPreview | undefined;
   const render = (caret: boolean) => {
     answer.innerHTML = '';
@@ -754,10 +774,16 @@ async function send(text: string, fromEl?: HTMLElement, via: Via = 'link', retry
           // 吹き出しのカードで完成を見たら、アイコンの「できた」の印は出さない
           const job = ev.job;
           turnSlides.push({ job, base: ev.base });
-          figures.push(slidesCard(ev.base, () => { dropWaitBox(); relayout(); syncMaking(); if (slides.get(job)?.stage === 'done' || document.querySelector(`.slides-card.ready a[href="${ev.base}"]`)) slides.seen(job); }, undefined, loginNudge()));
-          // 本文の代わりに、待つ間に別の質問ができると一言添える（下の候補を押すとカードは上の帯へ移る）
+          if (typeof ev.remaining === 'number') { slidesLeft = ev.remaining; slides.remaining = ev.remaining; }
+          const onCard = () => { dropWaitBox(); relayout(); syncMaking(); for (const t of turnSlides) if (slides.get(t.job)?.stage === 'done' || document.querySelector(`.slides-card a[href="${t.base}"]`)) slides.seen(t.job); };
+          // 1本なら従来のカード、2本目からは1本1行のまとめのカードに差し替える（2026-12-02 みのるん決定）
+          const old = figures.findIndex((f) => f.classList.contains('slides-card'));
+          const card = turnSlides.length === 1 ? slidesCard(ev.base, onCard, undefined, loginNudge()) : batchCard(turnSlides.map((t) => t.base), onCard, slidesLeft);
+          if (old >= 0) figures.splice(old, 1, card); else figures.push(card);
+          // 本文の代わりに、待つ間に別の質問ができると一言添える（下の候補を押すとカードは上の帯へ移る）。残り本数もここに出す
           slidesHere = true;
-          extras.push(waitBox());
+          const wb = extras.findIndex((e) => e.classList.contains('slides-wait'));
+          if (wb >= 0) extras.splice(wb, 1, waitBox(turnSlides.length === 1 ? slidesLeft : null)); else extras.push(waitBox(turnSlides.length === 1 ? slidesLeft : null));
           if (opened) render(true);
           slides.add({ job, base: ev.base, at: Math.floor(Date.now() / 1000) });
         }
@@ -771,6 +797,10 @@ async function send(text: string, fromEl?: HTMLElement, via: Via = 'link', retry
         next = ev.items;
       } else if (ev.type === 'slides_offer') {
         offer = true;
+      } else if (ev.type === 'slides_skipped') {
+        // 何本か受け付けたあと上限に当たった分。本文は描かない回なので、「待っている間に」の一言の上に出す
+        const wb = extras.find((e) => e.classList.contains('slides-wait'));
+        if (wb && Number.isInteger(ev.count) && ev.count > 0) { const p = document.createElement('p'); p.className = 'skipped'; p.textContent = skippedText(ev.count, String(ev.reason)); wb.prepend(p); render(false); }
       } else if (ev.type === 'slides_login') {
         // ログインなしの上限：吹き出しの中にログインのボタンを出し、戻ったら同じ頼みを送り直す
         if (!profile()) { extras.push(loginContinueBox({ icon: GOOGLE, onClick: () => { saveCarryover(sessionStorage, lastTurn, { kind: 'ask', text }); void login(); } })); render(false); }
@@ -807,6 +837,11 @@ async function send(text: string, fromEl?: HTMLElement, via: Via = 'link', retry
     }
   }
   render(false); answer.classList.remove('oops');
+  if (ERGO && !failed && raw.trim()) {
+    const tag = document.createElement('p'); tag.className = 'model-tag';
+    tag.textContent = tr('Amazon Ergo で回答しました', 'Answered by Amazon Ergo');  // Ergo の会話だけ、どのモデルが答えたかを添える
+    answer.appendChild(tag); layout();
+  }
   if (limitShare) {
     const share = document.createElement('a'); share.className = 'share'; share.target = '_blank'; share.rel = 'noopener';
     share.href = 'https://x.com/intent/post?text=' + encodeURIComponent(limitShare);
@@ -816,8 +851,13 @@ async function send(text: string, fromEl?: HTMLElement, via: Via = 'link', retry
     const share = document.createElement('a'); share.className = 'share'; share.target = '_blank'; share.rel = 'noopener';
     // 例：#みのるんエージェント に「バッジはどこで受け取る？」を質問したよ！みんなも使ってみてね。（改行して URL）
     const asked = text.length > 40 ? text.slice(0, 39) + '…' : text;
-    share.href = 'https://x.com/intent/post?text=' + encodeURIComponent(EN ? `I asked #みのるんエージェント “${asked}” — give it a try!\n${location.origin}/` : `#みのるんエージェント に「${asked}」を質問したよ！みんなも使ってみてね。\n${location.origin}/`);
+    // スライドを受け付けた回は、送った文（URLや頼み方）を質問として載せず、スライド用の文にする
+    const slideShare = () => slidesShareFor(text, turnSlides.map((t) => ({ base: t.base, ...slides.get(t.job) })), location.origin);
+    share.href = 'https://x.com/intent/post?text=' + encodeURIComponent(turnSlides.length ? slideShare()
+      : EN ? `I asked #みのるんエージェント “${asked}” — give it a try!\n${location.origin}/` : `#みのるんエージェント に「${asked}」を質問したよ！みんなも使ってみてね。\n${location.origin}/`);
     share.textContent = tr('Xでシェア', 'Share on X');
+    // スライドは押した時点の状態で文とリンクを決める（完成していれば、そのスライドの題とURLでシェアする）
+    if (turnSlides.length) share.addEventListener('click', () => { share.href = 'https://x.com/intent/post?text=' + encodeURIComponent(slideShare()); });
     // 最後の行：右にシェア
     const row = document.createElement('div'); row.className = 'foot';
     row.append(replyButton(), share); answer.appendChild(row); layout();
@@ -856,7 +896,7 @@ async function warmUp() {
   const res = await transport.warmup();
   // 先読みの返事に「作ったスライド」が載ってくる（ログインしていない人は、このブラウザで作った分）。
   // 作成中ならアイコンに印を付け、メニューの一覧で進み具合を見せる
-  if (res?.ok) slides.set(parseSlidesList(await res.text().catch(() => '')));
+  if (res?.ok) { const sse = await res.text().catch(() => ''); slides.remaining = parseSlidesRemaining(sse); slides.set(parseSlidesList(sse)); }
 }
 function showBanned(message: string) {
   closeGift(); cancelIdle(); turnVersion++;
@@ -892,31 +932,51 @@ let freshNew = new Set<string>();
 let wasWorking = false;
 // 資料から解説動画を作り始める。質問と同じく玉が飛んでいき、資料を送って受け付けたら、吹き出しに作成中のカードを出す。
 // エージェントは呼ばない（確認役が回数を数えて、動画作成機能を起こす）
-async function makeVideo(file: File, fromEl?: HTMLElement) {
+async function makeVideo(files: File[], fromEl?: HTMLElement) {
   if (busy) return;
   const requestVersion = ++turnVersion;
   closeGift(); giftEligible = false; currentGiftCandidates = [];
   cancelIdle(); busy = true;
   stage.classList.add('busy', 'started'); greet.classList.remove('on');
+  // 1本のカードも、まとめて頼んだカードも、作成中の分は全部帯へ移す（帯に前から載っている分は残る）
   const making = bubble.classList.contains('on') ? answer.querySelector<HTMLElement>('.slides-card.working') : null;
-  if (making?.dataset.base) strip.show(making.dataset.base, making.getBoundingClientRect());
+  const moving = bubble.classList.contains('on') ? workingBases(answer) : [];
+  if (moving.length) strip.show(moving, making?.getBoundingClientRect());
   bubble.classList.remove('on'); stage.classList.remove('answering', 'composing');
   q.blur(); q.value = ''; q.style.height = 'auto';
   slideChip.hidden = true; setDoc(null); sendBtn.classList.remove('on');
-  const label = CHIP_LABEL;
+  const label = chipLabel(files.length);
   $('#thoughtText').textContent = label; layout(); drawCloud();
   await fly(label, fromEl);
   thought.classList.add('on'); director.phase('thinking', true);
   doing.textContent = tr('資料を送っています', 'Sending the document'); doing.classList.add('on');
-  let base = '', message = '';
-  try { base = `/v/${await startVideo((body) => postChat(body, AbortSignal.timeout(20000)), file, file.name)}/`; }
-  catch (e) { message = e instanceof Error && e.message ? e.message : tr('動画を作り始められませんでした。少し時間をおいて、もう一度送ってください。', "The video couldn't be started. Please wait a bit and try again."); }
+  // 資料は1つずつ送って受け付ける。途中で今日の上限に当たったら、作り始めた分だけで進め、残りの数を一言添える（2026-12-02）
+  const bases: string[] = [];
+  let message = '', left: number | null = null, skipped = 0;
+  for (const [i, file] of files.entries()) {
+    if (files.length > 1) doing.textContent = tr(`資料を送っています（${i + 1}/${files.length}）`, `Sending documents (${i + 1}/${files.length})`);
+    try {
+      const r = await startVideo((body) => postChat(body, AbortSignal.timeout(20000)), file, file.name);
+      bases.push(`/v/${r.job}/`); left = r.remaining;
+    } catch (e) {
+      // 1つも作れていなければ、従来どおりその理由を吹き出しに出す。作れた分があれば、残りの数を一言添えて進める
+      if (!bases.length) {
+        message = e instanceof Error && e.message ? e.message : tr('動画を作り始められませんでした。少し時間をおいて、もう一度送ってください。', "The video couldn't be started. Please wait a bit and try again.");
+        break;
+      }
+      skipped = files.length - i;
+      break;
+    }
+  }
+  const base = bases[0] ?? '';
   doing.classList.remove('on'); thought.classList.remove('on');
   answer.classList.remove('oops'); answer.innerHTML = ''; answer.scrollTop = 0;
   stage.classList.add('answering');
   if (base) {
-    answer.appendChild(videoCard(base, () => { dropWaitBox(); relayout(); }, undefined, loginNudge()));
-    answer.appendChild(waitBox());
+    answer.appendChild(bases.length > 1 ? batchCard(bases, () => { dropWaitBox(); relayout(); }, left) : videoCard(base, () => { dropWaitBox(); relayout(); }, undefined, loginNudge()));
+    const wait = waitBox(bases.length > 1 ? null : left);
+    if (skipped) { const p = document.createElement('p'); p.className = 'skipped'; p.textContent = skippedText(skipped, 'limit', 'つ'); wait.prepend(p); }
+    answer.appendChild(wait);
     director.answer(label, false);
   } else {
     answer.classList.add('oops'); answer.innerHTML = md(message); director.phase('error');
@@ -928,9 +988,11 @@ async function makeVideo(file: File, fromEl?: HTMLElement) {
 }
 // 作成中のカードの下に置く「待つ間に」の一言。スライドを受け付けた回はこれが本文になる。
 // 質問の候補は吹き出しに出さず、いつもどおり下の並びに任せる（画面が込み合うため。みのるん指示）
-function waitBox() {
+function waitBox(remaining?: number | null) {
   const box = document.createElement('div'); box.className = 'slides-wait';
-  box.innerHTML = `<p>${tr('待っている間に、<br>ほかのことも気軽に聞いてくださいね。', 'Feel free to ask me anything else while you wait.')}</p>`;
+  const left = remainingLine(remaining);
+  box.innerHTML = `<p>${tr('待っている間に、<br>ほかのことも気軽に聞いてくださいね。', 'Feel free to ask me anything else while you wait.')}</p>`
+    + (left ? `<p class="left">${esc(left)}</p>` : '');
   return box;
 }
 function dropWaitBox() { if (!answer.querySelector('.slides-card.working')) answer.querySelector('.slides-wait')?.remove(); }
@@ -953,7 +1015,7 @@ function renderBadge() {
 }
 function renderList() {
   const box = $('#myslides');
-  if (box) box.replaceChildren(slidesList(slides.items, slides.get, new Set([...slides.unseen, ...freshNew])));
+  if (box) box.replaceChildren(slidesList(slides.items, slides.get, new Set([...slides.unseen, ...freshNew]), Date.now(), slides.remaining));
 }
 // 作った動画は、メニューを開いたときに確認役から番号をもらって並べる（ログインしていない人は、このブラウザで作った分）
 let videosLoading = false;
@@ -961,9 +1023,9 @@ async function renderVideos() {
   if (videosLoading) return;
   videosLoading = true;
   try {
-    const items = await listVideos((body) => postChat(body, AbortSignal.timeout(10000)));
+    const { items, remaining } = await listVideos((body) => postChat(body, AbortSignal.timeout(10000)));
     const box = document.getElementById('myvideos');
-    if (box && items.length) box.replaceChildren(await videosList(items));
+    if (box && (items.length || remaining != null)) box.replaceChildren(await videosList(items, undefined, remaining));
   } finally { videosLoading = false; }
 }
 // ログインしていない人の作成中のカードに出すログインの案内。Google から戻ったら、同じカードを描き直して続ける
@@ -1019,7 +1081,9 @@ function restoreCarryover(turn: LastTurn | null) {
   $('#thoughtText').textContent = turn.q;
   answer.classList.remove('oops'); answer.innerHTML = md(turn.a); answer.scrollTop = 0;
   // 作成中だったスライドのカードも描き直す（Google へ行っている間も工房は作り続けている）
-  for (const s of turn.slides ?? []) answer.appendChild(slidesCard(s.base, relayout));
+  const restored = turn.slides ?? [];
+  if (restored.length > 1) answer.appendChild(batchCard(restored.map((s) => s.base), relayout));
+  else for (const s of restored) answer.appendChild(slidesCard(s.base, relayout));
   const row = document.createElement('div'); row.className = 'foot'; row.append(replyButton()); answer.appendChild(row);
   setReplyTo(turn.q);
   bubble.classList.add('on'); director.answer(turn.a, false);

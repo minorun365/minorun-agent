@@ -20,6 +20,9 @@ body{position:absolute;inset:0;overflow:hidden;font-family:-apple-system,BlinkMa
 .clocks{display:flex;flex-direction:column;align-items:flex-end;line-height:1.4}
 /* 言語のスイッチ：見出しの下に小さく置く（2026-11-24 みのるん選定のB案）。押せる範囲は上下に広げ、見た目の位置は変えない */
 .top .brand{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.top .switches{display:flex;align-items:center;gap:4px}
+/* Ergo で答えた回答の下に添える印（「Amazon Ergo で回答しました」） */
+.bubble .model-tag{margin:.5em 0 0;font-size:11.5px;color:var(--mut)}
 .lang{display:flex;align-items:center;gap:5px;margin:-4px 0 -4px -2px;padding:4px 8px 4px 2px;border:0;background:none;font:inherit;font-size:11px;line-height:1.3;color:var(--mut);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .lang .track{flex:none;position:relative;width:26px;height:15px;border-radius:999px;background:#e1e4e9;box-shadow:inset 0 0 0 1px rgba(0,0,0,.04);transition:background .2s}
 .lang .track::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.22);transition:left .2s}
@@ -319,6 +322,36 @@ td:first-child{font-weight:700;white-space:nowrap}
 .slides-strip.done .open{margin-left:auto;flex:none;font-weight:700;color:#fff;background:var(--accent);border-radius:999px;padding:5px 13px}
 .slides-strip.error .t{flex:1;font-weight:600;color:rgba(255,255,255,.85)}
 .bubble .slides-card.failed figcaption{margin:0;color:var(--sub);font-size:13px}
+/* まとめて頼んだスライド・動画（2026-12-02 みのるん決定）：吹き出しと上の帯に1本1行で並べる。名前は受付で付けた記事のドメイン・テーマ・資料名 */
+.bubble .slides-card.batch{padding:16px;border-radius:14px;background:var(--soft);box-shadow:0 0 0 1px var(--line)}
+.bubble .slides-card.batch .slides-eta .left,.bubble .slides-wait .left{display:block;color:var(--accent);font-weight:700}
+.bubble .slides-wait .left{margin-top:6px;font-size:13px}
+.bubble .slides-wait .skipped{margin:0 0 6px;font-size:13px;color:var(--sub)}
+.jobs{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.jobs li{display:flex;align-items:center;gap:10px;min-width:0;font-size:13px;line-height:1.35}
+.jobs li a{display:flex;align-items:center;gap:10px;min-width:0;flex:1;color:inherit;text-decoration:none}
+.jobs img,.jobs .ph,.bubble .slides-card .jobs img{flex:none;width:64px;height:36px;margin:0;border-radius:4px;object-fit:cover;background:#fff;box-shadow:0 0 0 1px var(--line)}
+.jobs .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.jobs .ph{display:grid;place-items:center;background:var(--soft)}
+.jobs .ph i{width:9px;height:9px;border-radius:50%;background:var(--accent);animation:slides-pulse 1.2s ease-in-out infinite}
+.jobs .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:var(--ink)}
+.jobs .st{font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jobs .open{flex:none;font-size:12px;font-weight:700;color:#fff;background:var(--accent);border-radius:999px;padding:3px 10px}
+.jobs li.error .n,.jobs li.error .st{color:var(--mut)}
+/* 上の帯：2本以上は1行に束ね、押すと同じ一覧が開く */
+.slides-strip.multi{display:block;padding:6px 8px 6px 12px}
+.slides-strip.multi .row{display:flex;align-items:center;gap:8px}
+.slides-strip.multi .sum{flex:1;display:flex;align-items:center;gap:10px;min-width:0;min-height:30px;border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer;text-align:left}
+.slides-strip.multi .sum img{flex:none;width:48px;height:27px;border-radius:4px;object-fit:cover;background:#fff}
+.slides-strip.multi .sum .t{overflow:hidden;text-overflow:ellipsis}
+.slides-strip.multi .fold{flex:none;margin-left:auto;color:#fff;opacity:.8;transition:transform .2s}
+.slides-strip.multi .fold.up{transform:rotate(180deg)}
+.slides-strip.multi .jobs{margin:8px 2px 4px;padding-top:8px;border-top:1px solid rgba(255,255,255,.14)}
+.slides-strip.multi .jobs .n{color:#fff}
+.slides-strip.multi .jobs .st{color:rgba(255,255,255,.75)}
+.slides-strip.multi .jobs .ph{background:rgba(255,255,255,.08);box-shadow:none}
+.mepop .myslides .mh .left{margin-left:8px;font-weight:700;color:var(--accent)}
+@media(prefers-reduced-motion:reduce){.jobs .ph i{animation:none}}
 /* ログインしていない人への案内（作成中のカードの中。11/21 A案） */
 .bubble .slides-login{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .bubble .slides-login p{margin:0;flex:1;font-size:13px;line-height:1.5;color:var(--sub)}
@@ -367,3 +400,4 @@ td:first-child{font-weight:700;white-space:nowrap}
 .me.nudge{animation:me-pulse 1.2s ease-in-out 3}
 @media(prefers-reduced-motion:reduce){.me.nudge,.me .badge,.mepop .myslides .ph i{animation:none}}
 :root[data-theme=dark] .lang .track{background:#3a3a3c}
+.bubble .slides-card .jobs{margin:0;padding:0}

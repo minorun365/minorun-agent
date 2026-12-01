@@ -29,6 +29,7 @@ from pptx.util import Emu
 import claude_credits
 import credit
 import harness
+import turn_wait
 from core.prompts import HARNESS_RULES, RULES, TOPIC_RULES
 from url_reader import read_document, read_url
 
@@ -56,10 +57,13 @@ API = {"clients": {},
 
 
 KIND = {"value": "article"}  # 1回の起動の間だけ持つ。画面が「記事を読む」と「出典を読む」を言い分ける
+# 一覧で1本ずつ見分けるための名前（受付が付けた記事のドメインやテーマ。記事を読めたら題に替える。2026-12-02）
+LABEL = {"value": ""}
 
 
 def status(job, stage, **extra):
-    body = json.dumps({"stage": stage, "kind": KIND["value"], "at": int(time.time()), **extra}, ensure_ascii=False)
+    label = {"label": LABEL["value"]} if LABEL["value"] and "label" not in extra else {}
+    body = json.dumps({"stage": stage, "kind": KIND["value"], "at": int(time.time()), **label, **extra}, ensure_ascii=False)
     s3.put_object(Bucket=BUCKET, Key=f"s/{job}/status.json", Body=body.encode(),
                   ContentType="application/json", CacheControl="no-cache, max-age=0")
 
@@ -744,13 +748,24 @@ def oneshot(job, prompt, rules, domain, refs, work, usage):
     return md, result, {}
 
 
+def stage_of(job):
+    """別のジョブの status.json の段階。読めなければ None"""
+    try:
+        return json.loads(s3.get_object(Bucket=BUCKET, Key=f"s/{job}/status.json")["Body"].read()).get("stage")
+    except Exception:
+        return None
+
+
 def handler(event, context):
     job, ask = event["job"], str(event.get("ask", ""))[:300]
     KIND["value"] = "topic" if event.get("topic") else "article"
+    LABEL["value"] = str(event.get("label") or "")[:60]
     started = time.time()
     work = Path("/tmp") / job
     usage = []
     try:
+        # 同じ人が同時に作るのは3本まで。前の分が終わるまで「順番を待っています」のまま待つ（2026-12-02）
+        turn_wait.wait_for_slot(event, QUOTA_TABLE, stage_of, lambda busy: status(job, "queued", detail="前に頼んだスライドの完成を待っています"))
         if KIND["value"] == "topic":
             rules, sources = TOPIC_RULES, [u for u in event.get("sources") or [] if isinstance(u, str)][:5]
             prompt, domain = topic_prompt(job, event, ask), "agent.minoruonda.com"

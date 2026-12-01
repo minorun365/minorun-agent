@@ -7,10 +7,11 @@
   {"type": "follow_up", "text": "..."}                   最初の回答を残したまま追加調査を案内
   {"type": "replace", "text": "..."}                     追加調査後の要約で吹き出しの本文全体を置き換える
   {"type": "map", "src": "...", "alt": "...", ...}        回答に添える地図
-  {"type": "slides", "job": "...", "base": "/s/<job>/"}   受け付けたスライド作成（画面が base の status.json を見に行く）
+  {"type": "slides", "job": "...", "base": "/s/<job>/", "label": "...", "remaining": n}   受け付けたスライド作成（画面が base の status.json を見に行く。1回の質問で複数本ありうる。remaining は今日あと何本）
+  {"type": "slides_skipped", "count": n, "reason": "limit|guest_limit|busy"}   何本か受け付けたあと、上限で作れなかった本数（画面がカードの下に一言出す）
   {"type": "slides_login"}   ログインなしの上限に当たった（画面がログインのボタンを出し、ログイン後に同じ頼みを送り直す）
   {"type": "slides_offer"}                               回答のあとに「この回答をスライドに」の札を出してよい（調べた説明の回答だけ）
-  {"type": "slides_list", "items": [{"job", "base", "at"}]}  先読みの返事で、ログインした人が作ったスライド（新しい順）
+  {"type": "slides_list", "items": [{"job", "base", "at"}], "remaining": n}  先読みの返事で、作ったスライド（新しい順）と今日あと何本
   {"type": "preview", "url": "...", "image": "...", "title": "...", "label": "..."}  紹介した本人のページの貼り紙
   {"type": "catalog_update", "at": "HH:MM", "lines": [...]}  公式カタログと照合して変わっていた分（変更が無ければ送らない）
   {"type": "suggest", "items": ["…？", ...]}             次に聞きそうな質問（深掘り2つ＋別の話題1つ。作れなければ送らない）
@@ -51,7 +52,8 @@ import tools
 import topics
 import usage
 from tool_status import knowledge_label
-from settings import MAIN_EFFORT, MAX_TOOL_CALLS, MODEL_AUX, MODEL_AUX_API, MODEL_MAIN, MODEL_MAIN_API, SLIDES_RUNTIME, SLIDES_TABLE
+from settings import (MAIN_EFFORT, MAX_TOOL_CALLS, MODEL_AUX, MODEL_AUX_API, MODEL_ERGO, MODEL_MAIN, MODEL_MAIN_API, SLIDES_GUEST_DAILY, SLIDES_RUNTIME,
+                      SLIDES_TABLE, SLIDES_UNLIMITED, SLIDES_USER_DAILY)
 
 app = BedrockAgentCoreApp()
 
@@ -123,6 +125,11 @@ class ToolLimit(HookProvider):
             event.cancel_tool = "ツールを呼べる回数の上限に達した。ここまでに集めた情報で答える。"
 
 
+def _public(d):
+    """画面へ送るスライドの受付。頭に _ の付いた項目（同じ記事の二度目を見分けるためのURLなど）は送らない"""
+    return {k: v for k, v in d.items() if not k.startswith("_")}
+
+
 def _system(shelf, current, memories=None):
     # 先頭を毎問変えると、その後ろの会話キャッシュも無効になる。
     # 指示文は S3 のパックの版が新しければそちら（agent/pack.py）。会話の入れ物を作るときに決まり、その会話の間は変わらない
@@ -153,6 +160,12 @@ def _main_model():
     return fallback.FallbackModel(make, _model(MODEL_MAIN, 4000, MAIN_EFFORT))
 
 
+def _ergo_model():
+    """Ergo のスイッチを入れた会話の回答。Claude へは逃がさない（比べ比べが目的。2026-12-02 みのるん決定）。
+    effort は Claude 専用の指定なので渡さない。ツールの自動キャッシュも Strands が Ergo に対応していないので渡さない"""
+    return usage.MeteredModel(model_id=MODEL_ERGO, max_tokens=4000)
+
+
 def _aux_model():
     """会話の要約の Haiku も Claude API を先に使い、使えなければ Bedrock で要約する。"""
     make = fallback.anthropic_model(usage.MeteredAnthropicModel, MODEL_AUX_API, 2000, "low", _cache())
@@ -169,9 +182,10 @@ def _answer_models(ledger):
 class Conversation:
     """1つの会話（会話ID）の状態。Runtime は会話ごとに別の入れ物なので、実際には1つだけ持つ。"""
 
-    def __init__(self, actor, session, snapshot):
-        _require_configuration()
+    def __init__(self, actor, session, snapshot, ergo=False):
         state = (snapshot or {}).get("state", {})
+        # 答えるモデルは会話の最初に決め、会話の途中では替えない（Claude と Ergo の思考の記録を1つの履歴に混ぜない）
+        self.ergo = bool(state.get("ergo", ergo))
         self.actor = actor
         self.session = session
         self.shelf = state.get("shelf", [])
@@ -182,7 +196,7 @@ class Conversation:
         self.last_prebaked = state.get("last_prebaked")  # 直前に事前回答で答えた用意した質問（深掘りの回答を使う鍵）
         self.lock = threading.Lock()
         self.agent = Agent(
-            model=_main_model(),
+            model=_ergo_model() if self.ergo else _main_model(),
             tools=tools.ALL,
             system_prompt=_system(self.shelf, self.current),
             messages=(snapshot or {}).get("messages", []),
@@ -196,7 +210,7 @@ class Conversation:
         )
 
     def state(self):
-        return {"shelf": self.shelf, "current": self.current, "turns": self.turns, "last_context": self.last_context, "topic_start": self.topic_start, "last_prebaked": self.last_prebaked}
+        return {"shelf": self.shelf, "current": self.current, "turns": self.turns, "last_context": self.last_context, "topic_start": self.topic_start, "last_prebaked": self.last_prebaked, **({"ergo": True} if self.ergo else {})}
 
 
 CONVERSATIONS: dict[str, Conversation] = {}
@@ -215,7 +229,12 @@ def _warm_up():
 # V2 は最初の正常な ping の状態を複製する。接続・スレッドは要求が届いてから作る。
 
 
-def _conversation(actor, session, anon=None):
+def _ergo_kw(ergo):
+    """Ergo の会話のときだけ引数を足す（Claude の会話は今までと同じ呼び方のまま）"""
+    return {"ergo": True} if ergo else {}
+
+
+def _conversation(actor, session, anon=None, ergo=False):
     """会話を取り出す。途中でログインした人は、同じ会話のまま持ち主をログイン後の名前へ付け替える。
     （付け替えないと、控えと長期記憶がログイン前の匿名の名前の下に入り、入れ物が替わったときや次に来たときに戻せない）"""
     conv = CONVERSATIONS.get(session)
@@ -229,7 +248,7 @@ def _conversation(actor, session, anon=None):
                 print(json.dumps({"restore_error": type(e).__name__}))
             if snap is not None:
                 break
-        conv = CONVERSATIONS[session] = Conversation(actor, session, snap)
+        conv = CONVERSATIONS[session] = Conversation(actor, session, snap, **_ergo_kw(ergo))
     elif conv.actor != actor:
         conv.actor = actor
     return conv
@@ -453,9 +472,10 @@ async def invoke(payload, context):
     tid = str(payload.get("tid") or "")[:40]  # 画面が質問ごとに作る番号（回答の評価を、この行へ結び付ける）
     via = str(payload.get("via") or "")[:10]  # 質問の出どころ（typed・ai・starter・link）
     en = payload.get("lang") == "en"  # 英語の画面から来た質問（確認役は en のときだけ渡す）
+    ergo = payload.get("model") == "ergo"  # 画面の Ergo のスイッチ（確認役は ergo のときだけ渡す。会話の最初の質問で決まる）
     if payload.get("warmup"):
         # ページを開いたときの先読み。入れ物が起き、会話の控えも戻しておく
-        await asyncio.gather(asyncio.to_thread(_warm_up), asyncio.to_thread(_conversation, actor, session, anon))
+        await asyncio.gather(asyncio.to_thread(_warm_up), asyncio.to_thread(_conversation, actor, session, anon, **_ergo_kw(ergo)))
         # 「作ったスライド」を返す（画面を閉じたあとでも、開き直せばたどり着ける）。ログインしていない人は匿名IDの分だけ。
         # ログインした直後は、同じブラウザで匿名で作った分をその人の一覧へ移してから返す
         guest = anon if payload.get("anon") else ""
@@ -464,12 +484,18 @@ async def invoke(payload, context):
                 if user and guest:
                     await asyncio.to_thread(slides.claim, SLIDES_TABLE, guest, user)
                 items = await asyncio.to_thread(slides.recent, SLIDES_TABLE, slides.owner(user, guest))
-                if items:
-                    yield {"type": "slides_list", "items": [{"job": j["job"], "base": f"/s/{j['job']}/", "at": j["at"]} for j in items]}
+                # 今日あと何本作れるか（メニューに出す。2026-12-02）。数えない人・読めないときは付けない
+                left = await asyncio.to_thread(slides.remaining, SLIDES_TABLE, user, guest, user_daily=SLIDES_USER_DAILY,
+                                               guest_daily=SLIDES_GUEST_DAILY, unlimited=bool(user) and user in SLIDES_UNLIMITED)
+                if items or left is not None:
+                    yield {"type": "slides_list", "items": [{"job": j["job"], "base": f"/s/{j['job']}/", "at": j["at"]} for j in items],
+                           **({"remaining": left} if left is not None else {})}
             except Exception as e:
                 print(json.dumps({"slides_list_error": type(e).__name__}))
         yield {"type": "done"}
         return
+    if ergo or getattr(CONVERSATIONS.get(session), "ergo", False):
+        payload = {**payload, "image": ""}  # Ergo は画像を読めない（画面も添付を隠す）
     image_key = attachments.owned_key(str(payload.get("image") or ""), str(payload.get("anon") or ""))
     if not question and image_key:
         question = attachments.DEFAULT_QUESTION_EN if en else attachments.DEFAULT_QUESTION
@@ -487,7 +513,7 @@ async def invoke(payload, context):
 
     # 新しい会話の指示文を S3 のパックの新しい版で組めるよう、会話を取り出す前に確かめる（1分に1回まで）
     await asyncio.to_thread(pack.refresh)
-    conv = _conversation(actor, session, anon)
+    conv = _conversation(actor, session, anon, **_ergo_kw(ergo))
     await asyncio.to_thread(conv.lock.acquire)
     handed_off = False
     ledger = usage.Ledger()
@@ -511,7 +537,7 @@ async def invoke(payload, context):
         # 画像つきの質問は用意した回答を使わない（同じ文でも、聞いている中身は画像で変わる）。
         # 用意した回答は日本語なので、英語の画面でも使わない
         await asyncio.to_thread(prebaked.refresh)
-        pb = None if image or en else prebaked.lookup(question, getattr(conv, "last_prebaked", None))
+        pb = None if image or en or getattr(conv, "ergo", False) else prebaked.lookup(question, getattr(conv, "last_prebaked", None))
         conv.last_prebaked = None
         if pb is not None:
             base = {"anon": actor, "user": user or None, "memories": len(memories),
@@ -555,7 +581,7 @@ async def invoke(payload, context):
                     yield {"type": "map", **turn.maps[maps_sent]}
                     maps_sent += 1
                 while turn.slides[slides_sent:]:
-                    yield {"type": "slides", **turn.slides[slides_sent]}
+                    yield {"type": "slides", **_public(turn.slides[slides_sent])}
                     slides_sent += 1
                 if not topic_sent and judge.done():
                     topic_sent = True
@@ -638,7 +664,9 @@ async def invoke(payload, context):
         for m in turn.maps[maps_sent:]:
             yield {"type": "map", **m}
         for d in turn.slides[slides_sent:]:
-            yield {"type": "slides", **d}
+            yield {"type": "slides", **_public(d)}
+        if turn.slides and turn.slides_skipped:
+            yield {"type": "slides_skipped", "count": turn.slides_skipped, "reason": turn.slides_skip_reason}
         if turn.slides_login and not failed:
             yield {"type": "slides_login"}
 
@@ -678,7 +706,7 @@ async def invoke(payload, context):
             conv.last_context = previous_context
         row = {"anon": actor, "user": user or None, "memories": len(memories), "question": question, "answer": "".join(answer), "first_ms": first_ms,
                "total_ms": store.elapsed_ms(started), "tools": turn.tools_used, "x_search": turn.x_usage, "catalog": catalog_state,
-               "model": _answer_models(ledger), "effort": MAIN_EFFORT, "status": "error" if failed else "ok",
+               "model": _answer_models(ledger), "effort": None if getattr(conv, "ergo", False) else MAIN_EFFORT, "status": "error" if failed else "ok",
                "_usage": ledger, "initial_answer": initial_answer, "research": research_audit, "follow_up": followed, **({"image_bytes": len(image)} if image else {}), **({"tid": tid} if tid else {}), **({"via": via} if via else {}), **({"lang": "en"} if en else {})}
         task_id = app.add_async_task("after_answer", {"session": session})
         threading.Thread(target=_after_answer, args=(conv, task_id, turn_start, judged, row), daemon=True).start()

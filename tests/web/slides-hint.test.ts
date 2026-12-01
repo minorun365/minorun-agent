@@ -36,3 +36,27 @@ test('回答のあとの札は候補の先頭に1つだけ置き、候補は3つ
   assert.deepEqual(withOfferChip([]), [OFFER_CHIP]);
   assert.deepEqual(withOfferChip([OFFER_CHIP, 'a']), [OFFER_CHIP, 'a']);
 });
+
+test('スライドを頼んだ回のシェア文は、送ったURLや頼み方を「質問」として載せない', async () => {
+  const { slidesShareText } = await import('../../web/src/slides-hint');
+  const o = 'https://agent.example';
+  const one = slidesShareText('https://qiita.com/minorun365/items/abc\nこの記事をスライドにして', 1, o);
+  assert.equal(one, '#みのるんエージェント に記事をスライドにしてもらったよ！みんなも使ってみてね。\nhttps://agent.example/');
+  assert.ok(!one.includes('qiita.com') && !one.includes('質問'));
+  assert.equal(slidesShareText('https://a.example/x\nhttps://b.example/y\nスライドにして', 3, o),
+    '#みのるんエージェント に記事3本をスライドにしてもらったよ！みんなも使ってみてね。\nhttps://agent.example/');
+  assert.equal(slidesShareText('この回答をスライドにして', 1, o),
+    '#みのるんエージェント に調べた内容をスライドにしてもらったよ！みんなも使ってみてね。\nhttps://agent.example/');
+});
+
+test('完成したスライド1本なら、スライドのページと同じ文で、そのスライドのURLをシェアする', async () => {
+  const { slidesShareFor } = await import('../../web/src/slides-hint');
+  const o = 'https://agent.example';
+  const req = 'https://qiita.com/x\nこの記事をスライドにして';
+  assert.equal(slidesShareFor(req, [{ base: '/s/abcdefgh12/', stage: 'done', kind: 'article', title: 'Strands入門' }], o),
+    '#みのるんエージェント に記事「Strands入門」をスライドにしてもらったよ！みんなも使ってみてね。\nhttps://agent.example/s/abcdefgh12/');
+  assert.equal(slidesShareFor('この回答をスライドにして', [{ base: '/s/abcdefgh12/', stage: 'done', kind: 'topic', title: 'バッジ受け取り' }], o),
+    '#みのるんエージェント に「バッジ受け取り」を調べてもらったよ！みんなも使ってみてね。\nhttps://agent.example/s/abcdefgh12/');
+  // 作成中はアプリの入口へ
+  assert.ok(slidesShareFor(req, [{ base: '/s/abcdefgh12/', stage: 'writing' }], o).endsWith('\nhttps://agent.example/'));
+});
