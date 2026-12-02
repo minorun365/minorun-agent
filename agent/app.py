@@ -347,7 +347,7 @@ def _after_answer(conv, task_id, turn_start, judged, row):
         # 過去の検索本文は次の要約まで保持する。毎問の書換えでキャッシュを壊さない。
         decision = judged["decision"]
         # 画像のバイト列は JSON にできないので、大きさは画像を印に置き換えた写しで測る
-        trim = turn_start > 24 or len(json.dumps(attachments.strip(messages), ensure_ascii=False)) > 60000
+        trim = turn_start > 24 or len(json.dumps(store.json_safe(attachments.strip(messages)), ensure_ascii=False)) > 60000
         row["context_trimmed"] = False
         if decision in ("new", "back") and turn_start > 0:
             old = messages[getattr(conv, "topic_start", 0):turn_start]

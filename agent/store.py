@@ -39,10 +39,35 @@ def redact(text):
     return "".join(part if i % 2 else _redact_plain(part) for i, part in enumerate(URL.split(text or "")))
 
 
+BYTES_KEY = "__bytes_b64__"
+
+
+def json_safe(value):
+    """bytes を {"__bytes_b64__": …} に置き換えた写し。Ergo は思考を伏せた記録（reasoningContent.redactedContent）を
+    bytes で返すので、そのままでは JSON にできない（2026-12-02 の after_answer_error = TypeError）"""
+    if isinstance(value, (bytes, bytearray)):
+        return {BYTES_KEY: base64.b64encode(bytes(value)).decode()}
+    if isinstance(value, dict):
+        return {k: json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    return value
+
+
+def _restore_bytes(value):
+    if isinstance(value, dict):
+        if len(value) == 1 and BYTES_KEY in value:
+            return base64.b64decode(value[BYTES_KEY])
+        return {k: _restore_bytes(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_restore_bytes(v) for v in value]
+    return value
+
+
 def save_snapshot(actor, session, messages, state):
     if not MEMORY_ID:
         return
-    blob = base64.b64encode(gzip.compress(json.dumps({"v": 1, "messages": messages, "state": state},
+    blob = base64.b64encode(gzip.compress(json.dumps({"v": 1, "messages": json_safe(messages), "state": state},
                                                      ensure_ascii=False, default=str).encode())).decode()
     _memory.create_event(memoryId=MEMORY_ID, actorId=actor, sessionId=session,
                          eventTimestamp=datetime.datetime.now(datetime.timezone.utc),
@@ -72,7 +97,7 @@ def load_snapshot(actor, session):
             break
     if snapshot is None:
         return None
-    return json.loads(gzip.decompress(base64.b64decode(snapshot["gz"])))
+    return _restore_bytes(json.loads(gzip.decompress(base64.b64decode(snapshot["gz"]))))
 
 
 def remember_turn(actor, session, question, answer):

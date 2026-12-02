@@ -28,3 +28,20 @@ class SnapshotTests(unittest.TestCase):
         with patch.object(store, 'MEMORY_ID', 'memory'), patch.object(store, '_memory') as memory:
             memory.list_events.return_value = {'events': [{'eventTimestamp': 1, 'payload': [{'conversational': {}}]}]}
             self.assertIsNone(store.load_snapshot('actor', 'session'))
+
+
+class RedactedReasoningTests(unittest.TestCase):
+    """Ergo の伏せた思考（bytes）を含む会話も控えにでき、読み戻すと bytes に戻る。"""
+
+    def test_bytes_round_trip(self):
+        messages = [{'role': 'assistant', 'content': [
+            {'reasoningContent': {'redactedContent': b'\x00\x01secret'}}, {'text': '答え'}]}]
+        with self.assertRaises(TypeError):
+            json.dumps(messages)
+        with patch.object(store, 'MEMORY_ID', 'memory'), patch.object(store, '_memory') as memory:
+            store.save_snapshot('actor', 'session', messages, {'turns': 1})
+            payload = memory.create_event.call_args.kwargs['payload']
+            memory.list_events.return_value = {'events': [{'eventTimestamp': 1, 'payload': payload}]}
+            restored = store.load_snapshot('actor', 'session')
+        self.assertEqual(restored['messages'], messages)
+        self.assertEqual(len(json.dumps(store.json_safe(messages))) > 0, True)
