@@ -88,7 +88,10 @@ class Cache(unittest.TestCase):
         third = app._question_prompt(conv, 'バスは？', ['公共交通を希望'])
         self.assertEqual(old, before)
         self.assertIn('ホテル', first)
-        self.assertEqual(second, '歩ける？')
+        # いまの日時の1行は毎問付く（12/4）。話題の補助情報は変わったときだけ
+        self.assertTrue(second.startswith('歩ける？\n\n[アプリが添えたいまの日時：'))
+        self.assertNotIn('補助情報', second)
+        self.assertEqual(app._text({'content': [{'text': second}]}), '歩ける？')
         self.assertIn('公共交通を希望', third)
         self.assertEqual(app._system([], 'ホテル'), app._system([], '交通', ['記憶']))
         self.assertEqual(app._text({'content': [{'text': first}]}), '場所は？')

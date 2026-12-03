@@ -109,6 +109,9 @@ FOLLOW_UP = (Path(__file__).with_name("follow_up.local.txt").read_text().strip()
 
 
 
+UNCAPPED_TOOLS = {"make_slides"}
+
+
 class ToolLimit(HookProvider):
     """1回の質問でツールを呼ぶ回数に上限を付ける。"""
 
@@ -121,6 +124,10 @@ class ToolLimit(HookProvider):
             return
         turn.tool_calls += 1
         turn.tools_used.append(event.tool_use["name"])
+        # スライド作成は利用者が頼んだ操作そのもので、回数は make_slides が1日の本数で数えている。
+        # 下調べで上限を使い切ったあとに頼まれたスライドが作れなかったため（12/3）、上限の外に置く
+        if event.tool_use["name"] in UNCAPPED_TOOLS:
+            return
         if turn.tool_calls > MAX_TOOL_CALLS:
             event.cancel_tool = "ツールを呼べる回数の上限に達した。ここまでに集めた情報で答える。"
 
@@ -136,12 +143,22 @@ def _system(shelf, current, memories=None):
     return [{"text": pack.value("prompt.BASE", prompt.BASE)}, {"cachePoint": {"type": "default"}}]
 
 
+ERGO_NOTE = "。この会話は Ergo のスイッチが入っており、回答を書いているのは Amazon Ergo（Amazon Bedrock）"
+
+
+def _clock_line(ergo=False):
+    """毎問の質問の末尾に添える、いまの日時の1行（now を呼ばない問いでも今日の曜日で答えられるように。12/4）。
+    Ergo の会話ではその旨も添える（指示文は Claude と共通で「回答は Sonnet」と書いてあり、Ergo が自分を Sonnet と答えたため。12/4）"""
+    c = tools.clock()
+    return f"\n\n[アプリが添えたいまの日時：ラスベガス {c['las_vegas']}、日本 {c['japan']}、{c['conference']}{ERGO_NOTE if ergo else ''}]"
+
+
 def _question_prompt(conv, question, memories):
     context = prompt.dynamic(conv.shelf, conv.current, memories)
     if context == getattr(conv, "last_context", None):
-        return question
+        return question + _clock_line(getattr(conv, "ergo", False))
     conv.last_context = context
-    return question + "\n\n[アプリが添えた会話の補助情報。今回の質問は上の本文]\n" + context
+    return question + _clock_line(getattr(conv, "ergo", False)) + "\n\n[アプリが添えた会話の補助情報。今回の質問は上の本文]\n" + context
 
 
 def _cache():
@@ -259,7 +276,7 @@ def _is_question(msg):
 
 
 def _text(msg):
-    return "".join(c.get("text", "") for c in msg["content"]).split("\n\n[アプリが添えた会話の補助情報。", 1)[0]
+    return "".join(c.get("text", "") for c in msg["content"]).split("\n\n[アプリが添えた", 1)[0]
 
 
 def _fix_links(conv, text, phase):

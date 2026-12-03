@@ -32,6 +32,16 @@ CASES = {
               "sources": ["https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness.html",
                           "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-skills.html"],
               "ask": "初めての人向けに"},
+    # 利用者が文面で渡した業務メモから作る（basis=given）。表紙とビューアに「調べて」と出ないこと（2026-12-03）
+    "given": {"topic": "経費精算フローの見直し", "basis": "given",
+              "notes": ("パワーポイントで資料を作成してください。\n\n"
+                        "経費精算はいま紙の申請書に領収書を貼って上長に回し、経理が手で会計ソフトに入力しています。\n"
+                        "来期から会社共通の経費精算システムに移ることになったので、部内の手順を作り直します。\n\n"
+                        "1. 申請（申請者がスマホで領収書を撮って登録）\n2. 上長の承認（システム上で承認）\n"
+                        "3. 経理の確認（自動で会計ソフトへ連携）\n4. 振込（月末締め・翌月10日払いは変えない）\n\n"
+                        "※紙の領収書の原本を保管し続ける必要があるか？➡電子保存の要件を満たせば不要\n"
+                        "読み手は部内のメンバー。移行のスケジュールと、各自がやることが分かるようにしたい。"),
+              "sources": [], "ask": ""},
 }
 
 s3 = boto3.client("s3", region_name=REGION)
@@ -71,7 +81,8 @@ def run(runtime, name, case, timeout):
     job = secrets.token_urlsafe(12).replace("-", "a").replace("_", "b")
     started = int(time.time() * 1000)
     s3.put_object(Bucket=BUCKET, Key=f"s/{job}/status.json", ContentType="application/json", CacheControl="no-cache, max-age=0",
-                  Body=json.dumps({"stage": "queued", "kind": "topic" if "topic" in case else "article", "at": int(time.time())}).encode())
+                  Body=json.dumps({"stage": "queued", "kind": "topic" if "topic" in case else "article", "at": int(time.time()),
+                                    **({"basis": case["basis"]} if "basis" in case else {})}).encode())
     body = {"job": job, "user": "e2e", **case}
     # ARN の「/」をそのまま送るとプロキシ越しで 404 になる環境があるので、ID とアカウントで呼ぶ（API の決まりで同じ意味）
     arn = runtime.split(":")
@@ -109,6 +120,10 @@ def run(runtime, name, case, timeout):
     tail = [ln.strip() for ln in cover.strip().splitlines() if ln.strip() and not ln.lstrip().startswith(("#", "<!--"))]
     if tail and sum(0.5 if c.isascii() else 1 for c in tail[-1]) > 16:
         ng.append(f"表紙の題の下の1行が長い：{tail[-1]}")
+    if case.get("basis") == "given":
+        page = s3.get_object(Bucket=BUCKET, Key=f"s/{job}/index.html")["Body"].read().decode()
+        if "調べて" in cover or "調べて" in page:
+            ng.append("渡された内容から作ったのに、表紙かビューアに「調べて」とある")
     runtime_id = runtime.rsplit("/", 1)[-1]
     time.sleep(15)
     recs = final_log(runtime_id, job, started)

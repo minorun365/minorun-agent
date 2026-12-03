@@ -4,13 +4,18 @@
 import { EN, tr } from './i18n';
 const LOGIN = tr('ログイン', 'Log in');
 
-export interface SlidesStatus { stage: string; kind?: 'article' | 'topic'; detail?: string; message?: string; title?: string; pages?: number; viewer?: string; thumb?: string }
+export interface SlidesStatus { stage: string; kind?: 'article' | 'topic'; basis?: 'research' | 'given' | 'mixed'; detail?: string; message?: string; title?: string; pages?: number; viewer?: string; thumb?: string }
 
 export const STEPS = EN ? ['Read', 'Outline', 'Write', 'Polish'] as const : ['記事を読む', '構成を考える', 'スライドを書き出す', '仕上げ'] as const;
 const WAIT_LINES = EN ? ['Reading the article', 'Planning the outline', 'Writing the slides', 'Checking the margins and polishing'] : ['記事を読んでいます', '構成を考えています', 'スライドを書き出しています', '余白を測って仕上げています'];
-/** 調べてまとめるときは、最初の段階を「出典を読む」と言い分ける */
-export const stepLabel = (i: number, kind?: string) => (i === 0 && kind === 'topic' ? tr('出典を読む', 'Sources') : STEPS[i]);
-export const waitLine = (i: number, kind?: string) => (i === 0 && kind === 'topic' ? tr('出典を読んでいます', 'Reading the sources') : WAIT_LINES[i]);
+/** 調べてまとめるときは、最初の段階を「出典を読む」と言い分ける。利用者が文面で渡した内容から作るとき（basis: given）は「内容を読む」 */
+export const stepLabel = (i: number, kind?: string, basis?: string) => (i !== 0 || kind !== 'topic' ? STEPS[i]
+  : basis === 'given' ? tr('内容を読む', 'Notes') : tr('出典を読む', 'Sources'));
+export const waitLine = (i: number, kind?: string, basis?: string) => (i !== 0 || kind !== 'topic' ? WAIT_LINES[i]
+  : basis === 'given' ? tr('いただいた内容を読んでいます', 'Reading your notes') : tr('出典を読んでいます', 'Reading the sources'));
+/** 一覧の札。調べたもの・渡された内容から作ったもの・記事を言い分ける */
+export const kindTag = (s: SlidesStatus) => (s.kind !== 'topic' ? tr('記事', 'Article')
+  : s.basis === 'given' || s.basis === 'mixed' ? tr('まとめ', 'Notes') : tr('調べて', 'Topic'));
 /** できるまでの目安。エージェントが焼いて見直すので5〜10分かかる（2026-11-21 の本番で約6.5分） */
 export const ETA_LINE = tr('できあがるまで5〜10分ほどかかります', 'Takes about 5–10 minutes');
 /** 作成中の一言。スライド作成機能が書く detail（「書き出して余白を測っています（2回目）」など）があればそれを、無ければ段階の言葉を出す。
@@ -20,7 +25,7 @@ export function progressLine(s: SlidesStatus): string {
   // detail は日本語の文なので、英語のときは段階の言葉を出す
   if (!EN && d && d.length <= 40 && !/[<>{}\[\]`$]/.test(d)) return d;
   const n = stepOf(s.stage);
-  return n >= 0 && n < 4 ? waitLine(n, s.kind) : tr('順番を待っています', 'Waiting in line');
+  return n >= 0 && n < 4 ? waitLine(n, s.kind, s.basis) : tr('順番を待っています', 'Waiting in line');
 }
 /** 作成中として見張る長さ。スライド作成機能の1本の上限（60分）より短く、ふだんの所要（5〜10分）より十分長く */
 export const WORKING_MINUTES = 40;
@@ -208,7 +213,7 @@ export function slidesList(items: SlidesItem[], status: (job: string) => SlidesS
     const d = `<span class="d">${when(it.at)}</span>`;
     if (kind === 'done') {
       const isNew = unseen.has(it.job) ? '<em class="new">NEW</em>' : '';
-      const tag = `<em class="kind">${s!.kind === 'topic' ? tr('調べて', 'Topic') : tr('記事', 'Article')}</em>`;
+      const tag = `<em class="kind">${kindTag(s!)}</em>`;
       rows.push(`<li><a href="${esc(it.base)}" target="_blank" rel="noopener"><img src="${esc(it.base)}og.jpg" alt="" width="64" height="36"><span class="t">${isNew}${tag}${esc(s!.title || tr('スライド', 'Slides'))}</span></a>${d}</li>`);
     } else if (kind === 'error') {
       rows.push(`<li><span class="t mut">${tr('作れませんでした', 'Failed')}</span>${d}</li>`);

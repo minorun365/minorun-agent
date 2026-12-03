@@ -135,7 +135,12 @@ def _kb(target, query):
 @tool
 def now() -> dict:
     """いまの日本時間とラスベガス時間（会期中は17時間差）、re:Invent 2026 の会期の何日目かを返す。"""
-    jst = datetime.datetime.now(JST)
+    return clock()
+
+
+def clock(jst=None) -> dict:
+    """now の中身。アプリが毎問の質問にも添える（日付を言わない問いで now が呼ばれず、終わった回や別の曜日の時間を答えたため。12/4）"""
+    jst = jst or datetime.datetime.now(JST)
     lv = jst.astimezone(LAS_VEGAS)
     day = lv.date()
     if day < CONFERENCE_DAYS[0]:
@@ -504,7 +509,8 @@ def _start_slides(material, request, turn):
 
 
 @tool
-def make_slides(url: str = "", request: str = "", topic: str = "", notes: str = "", sources: list[str] | None = None) -> dict:
+def make_slides(url: str = "", request: str = "", topic: str = "", notes: str = "", sources: list[str] | None = None,
+                basis: str = "research") -> dict:
     """みのるんのスライドテーマで解説スライドを作り始める。ログインしていなくても使える（ログインなしは1日2本、ログインした人は記事から作るものと合わせて1日5本まで）。
     でき上がりまで5〜10分ほどかかり、画面にサムネイルとビューアへのリンクが自動で出る（画面を離れても、右上のアイコンの「作ったスライド」から開ける）。複数本を頼まれたら1本ずつ呼ぶ（1回の質問で5本まで。1日の上限の中で数え、返事の remaining が今日あと何本作れるか）。
     作り方は2つ。記事から作るときは url だけを渡す。調べてまとめるときは url を空にし、topic・notes・sources を渡す。
@@ -514,8 +520,9 @@ def make_slides(url: str = "", request: str = "", topic: str = "", notes: str = 
         url: 利用者が渡した記事の公開URL（http または https）。調べてまとめるときは空
         request: 利用者の頼み方の一言（例: 初心者向けに、10枚くらいで）。無ければ空
         topic: 調べてまとめるときのテーマ（例: Strands Agents の新機能）。100字まで
-        notes: 調べてまとめるときの材料。検索で確かめた事実だけを、出典の番号［1］［2］を付けた箇条書きで1500〜6000字。年が分かる事実は年を書く
+        notes: 調べてまとめるときの材料。検索で確かめた事実だけを、出典の番号［1］［2］を付けた箇条書きで1500〜6000字。年が分かる事実は年を書く。basis が given なら、利用者が渡した内容を言い換えず削らずに写す（100字から）。mixed なら、利用者が渡した内容のあとに、検索で確かめた事実を出典の番号つきで続ける
         sources: notes の出典のページのURL（番号の順、5件まで）。ナレッジベースだけで URL が無ければ空
+        basis: notes の出どころ。research＝自分で検索して確かめた事実（既定）。given＝利用者が質問の文面で渡した内容（業務の手順・メモ・構成案など）を、検索せずにそのまま材料にした。mixed＝利用者が渡した内容に、検索で確かめた事実を足した。表紙とビューアの「調べてまとめた」の言い方がこれで変わる
     """
     turn = Turn.current
     if turn is None:
@@ -525,7 +532,7 @@ def make_slides(url: str = "", request: str = "", topic: str = "", notes: str = 
         return {"status": "duplicate", "note": "このURLはこの質問ですでに受け付けています。もう一度は作りません"}
     if len(turn.slides) >= slides.MAX_PER_TURN:
         return {"status": "too_many", "note": f"1回の質問で受け付けるのは{slides.MAX_PER_TURN}本までです。残りは次の質問で頼んでください"}
-    material = url if url.strip() else slides.topic_material(topic, notes, sources)
+    material = url if url.strip() else slides.topic_material(topic, notes, sources, basis)
     try:
         result = _start_slides(material, request, turn)
     except Exception as e:  # 道具の例外はモデルに「失敗」とだけ伝わるので、status にして画面にも出す

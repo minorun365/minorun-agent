@@ -102,7 +102,7 @@ def _invoke(session, text, system, route, progress=None):
 
 
 def run(job, text, system, route, progress=None):
-    """1本を書かせる。返すのは {"usage": [...], "route": 最後に使った道, "error": ...}。
+    """1本を書かせる。返すのは {"usage": [...], "route": 最後に使った道, "error": ..., "answer": 最後の回答の文}。
     usage は呼び出しごとに {input, output, model, usd} を並べる（監視ページが model で Claude API と Bedrock を分ける）"""
     session = f"slides-harness-{job}-{secrets.token_hex(8)}"
     calls, error = [], None
@@ -129,4 +129,4 @@ def run(job, text, system, route, progress=None):
         route = "bedrock"
         text = ("前の呼び出しはモデル側の都合で途中で止まりました。作業フォルダの今の状態を確かめて、"
                 "続きから仕上げてください。最後に finish を実行するところまでが作業です。")
-    return {"usage": calls, "route": route, "error": error, "session": session}
+    return {"usage": calls, "route": route, "error": error, "session": session, "answer": answer}

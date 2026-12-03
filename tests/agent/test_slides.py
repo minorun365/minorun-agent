@@ -162,6 +162,19 @@ class TopicTests(unittest.TestCase):
         self.assertNotIn("url", payload)
         self.assertEqual(json.loads(c["s3"].put_object.call_args.kwargs["Body"])["kind"], "topic")
 
+    def test_basis_tells_where_the_material_came_from(self):
+        # 利用者が文面で渡した内容から作るときは basis=given。表紙に「調べてまとめた」と出さないために、スライド作成機能まで届ける（2026-12-03）
+        self.assertEqual(slides.topic_material("テーマ", NOTES, [])["basis"], "research")
+        self.assertEqual(slides.topic_material("テーマ", NOTES, [], "unknown")["basis"], "research")
+        given = slides.topic_material("人事異動公表ツールの再構築", "現行の手順と移行後の手順のメモ。" * 8, [], "given")
+        self.assertEqual(given["basis"], "given")  # 渡された内容は100字からでよい
+        self.assertIsNone(slides.topic_material("テーマ", "現行の手順と移行後の手順のメモ。" * 8, [], "research"))
+        r, c = start(url=given)
+        self.assertEqual(r["status"], "accepted")
+        payload = json.loads(c["bedrock-agentcore"].invoke_agent_runtime.call_args.kwargs["payload"])
+        self.assertEqual(payload["basis"], "given")
+        self.assertEqual(json.loads(c["s3"].put_object.call_args.kwargs["Body"])["basis"], "given")
+
     def test_missing_material_is_invalid_without_counting(self):
         r, c = start(url=None)
         self.assertEqual(r["status"], "invalid")

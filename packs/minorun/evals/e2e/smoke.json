@@ -2,7 +2,7 @@
  {"q": "re:Invent 2026のバッジはどこで受け取る？", "tools": ["search_2026"]},
  {"q": "去年のre:Inventで、キーノートは何時ごろから並んでた？", "tools": ["search_past"]},
  {"q": "re:Invent 2026でAgentCoreのセッションはある？", "tools": ["search_sessions"]},
- {"q": "いまラスベガスは何時？", "tools": ["now"]},
+ {"q": "いまラスベガスは何時？", "forbid": "確認できません|分かりません|わかりません"},
  {"q": "会場どうしの位置関係が分かる地図を見せて", "tools": ["show_map"]},
  {"q": "みのるんが現地から出した速報はある？", "tools": ["get_announcements"]},
  {"q": "ここ10日でAWSのWhat's Newに出たBedrockの発表を1つ教えて", "tools": ["search_whats_new"]},

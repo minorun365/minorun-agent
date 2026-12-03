@@ -103,20 +103,25 @@ def remaining(table, user, anon, *, user_daily, guest_daily, unlimited=False):
         return None
     return max(0, limit - int(item.get("n", {}).get("N", "0")))
 NOTES_MIN, NOTES_MAX = 300, 8000
+# 材料の出どころ。research＝エージェントが検索で確かめた、given＝頼んだ人が文面で渡した、mixed＝その両方。
+# 表紙の出どころの1行とビューアの注記を言い分ける（利用者が書いた業務メモのスライドに「調べてまとめた」と出ていた。2026-12-03 みのるん指示）
+BASES = ("research", "given", "mixed")
+GIVEN_NOTES_MIN = 100  # 利用者が渡した内容は短くてもそのまま材料になる
 
 
-def topic_material(topic, notes, sources):
+def topic_material(topic, notes, sources, basis="research"):
     """調べてまとめるときの材料を整える。足りなければ None。出典は公開URLだけを重複なしで5件まで"""
     topic = " ".join(str(topic or "").split())[:100]
     notes = str(notes or "").strip()[:NOTES_MAX]
+    basis = basis if basis in BASES else "research"
     urls = []
     for u in sources or []:
         u = str(u).strip()
         if valid_url(u) and u not in urls:
             urls.append(u)
-    if not topic or len(notes) < NOTES_MIN:
+    if not topic or len(notes) < (GIVEN_NOTES_MIN if basis == "given" else NOTES_MIN):
         return None
-    return {"kind": "topic", "topic": topic, "notes": notes, "sources": urls[:MAX_SOURCES]}
+    return {"kind": "topic", "basis": basis, "topic": topic, "notes": notes, "sources": urls[:MAX_SOURCES]}
 
 
 def _spawn(fn, *args):
@@ -198,7 +203,8 @@ def start(material, request, user, *, runtime, table, bucket, user_daily, total_
     label = label_of(material)
     _client("s3").put_object(Bucket=bucket, Key=f"s/{job}/status.json", ContentType="application/json",
                              CacheControl="no-cache, max-age=0",
-                             Body=json.dumps({"stage": "queued", "kind": kind, "label": label, "at": int(time.time())},
+                             Body=json.dumps({"stage": "queued", "kind": kind, "label": label, "at": int(time.time()),
+                                              **({"basis": payload.get("basis", "research")} if kind == "topic" else {})},
                                              ensure_ascii=False).encode())
     who = owner(user, anon)
     body = {"job": job, **payload, "ask": str(request)[:300], "user": who, "label": label,
