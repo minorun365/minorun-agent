@@ -69,6 +69,27 @@ class XSearch(unittest.TestCase):
                 self.assertEqual(result['status'], 'unavailable')
                 self.assertNotIn('secret', str(result))
 
+    def test_5xx_is_retried_once_and_4xx_is_not(self):
+        ok = {'data': [], 'meta': {'result_count': 0}}
+        err503 = urllib.error.HTTPError('url', 503, 'down', {}, None)
+        with patch.object(x, '_reserve', return_value=True), patch.object(x, '_get', side_effect=[err503, ok]) as get, \
+                patch.object(x.time, 'sleep'):
+            self.assertEqual(x.handler({'query': 'test'}, context('posts'))['status'], 'ok')
+            self.assertEqual(get.call_count, 2)
+        err402 = urllib.error.HTTPError('url', 402, 'credits', {}, None)
+        with patch.object(x, '_reserve', return_value=True), patch.object(x, '_get', side_effect=err402) as get:
+            self.assertEqual(x.handler({'query': 'test'}, context('posts'))['status'], 'unavailable')
+            self.assertEqual(get.call_count, 1)
+
+    def test_failure_logs_code_without_query(self):
+        err402 = urllib.error.HTTPError('url', 402, 'credits', {}, None)
+        with patch.object(x, '_reserve', return_value=True), patch.object(x, '_get', side_effect=err402), \
+                patch('builtins.print') as out:
+            x.handler({'query': 'secretword'}, context('posts'))
+        logged = ' '.join(str(c.args[0]) for c in out.call_args_list)
+        self.assertIn('"x_search_error": "http_402"', logged)
+        self.assertNotIn('secretword', logged)
+
     def test_empty_success_and_partial_are_distinct(self):
         with patch.object(x, '_reserve', return_value=True), patch.object(x, '_get', return_value={'meta': {'result_count': 0}}):
             self.assertEqual(x.handler({'query': 'test'}, context('posts'))['status'], 'ok')

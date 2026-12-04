@@ -1,6 +1,7 @@
 """環境変数と定数。値は CDK（infra/lib/agent-stack.ts）が Runtime に渡す。"""
 
 import datetime
+import json
 import os
 from zoneinfo import ZoneInfo
 
@@ -15,6 +16,15 @@ MODEL_MAIN_API = os.environ.get("MODEL_MAIN_API", "claude-sonnet-5-5")
 MODEL_ERGO = os.environ.get("MODEL_ERGO", "us.amazon.ergo-1.0")
 MODEL_AUX = os.environ.get("MODEL_AUX", "global.anthropic.claude-haiku-5-5")
 MODEL_AUX_API = os.environ.get("MODEL_AUX_API", "claude-haiku-5-5")
+# Bedrock を呼ぶときだけ使う、このアプリ専用の推論プロファイル（モデル名→ARN。CDK の BEDROCK_PROFILES）。
+# CloudWatch の AWS/Bedrock にプロファイル単位で載り、同じアカウントの別作業と混ざらない（2026-12-04）。
+# 費用の記録と単価の引き当ては元のモデル名のまま行う。対応が無いモデルは元の名前で呼ぶ
+BEDROCK_PROFILES = json.loads(os.environ.get("BEDROCK_PROFILES") or "{}")
+
+
+def bedrock_id(model):
+    """Bedrock の呼び出しに渡す modelId（このアプリ専用の推論プロファイルがあればその ARN）"""
+    return BEDROCK_PROFILES.get(model, model)
 # 回答の考える量（low / medium）。待ち時間と答えの質で決める
 MAIN_EFFORT = os.environ.get("MAIN_EFFORT", "low")
 TOOLS_GATEWAY_URL = os.environ.get("TOOLS_GATEWAY_URL", "")

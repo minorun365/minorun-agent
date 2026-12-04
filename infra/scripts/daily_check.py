@@ -79,6 +79,18 @@ def main():
     print("\n".join(f"- {r.get('key')} = {r.get('val')}：{r.get('n')}件（最後 {r.get('last')} UTC）" for r in rows) or "- なし")
     print()
 
+    # X 検索の失敗：ツールは status=unavailable を返すだけで span の ERROR にならないため、Lambda のログの行を数える
+    print("## X 検索が使えなかった回数（/aws/lambda/minorun-agent-x-search の x_search_error）\n")
+    try:
+        rows = insights(logs, ["/aws/lambda/minorun-agent-x-search"],
+                        "filter ispresent(x_search_error) | stats count(*) as n, max(@timestamp) as last by x_search_error", start, end)
+        print("\n".join(f"- {r.get('x_search_error')}：{r.get('n')}件（最後 {r.get('last')} UTC）"
+                        + ("。X API のクレジット切れ。console.x.com でクレジットの購入が要る（本人の操作）" if r.get('x_search_error') == 'http_402' else "")
+                        for r in rows) or "- なし")
+    except Exception as e:
+        print(f"- 読めなかった（{type(e).__name__}）")
+    print()
+
     # Lambda のエラー
     print("## Lambda のエラー\n")
     found = False

@@ -14,7 +14,7 @@ import fallback
 import pack
 import usage
 
-from settings import MODEL_AUX, MODEL_AUX_API, REGION
+from settings import MODEL_AUX, MODEL_AUX_API, REGION, bedrock_id
 
 _bedrock = boto3.client("bedrock-runtime", region_name=REGION)
 
@@ -42,7 +42,7 @@ def _ask(system, text, max_tokens, phase):
             model, (out, tokens) = MODEL_AUX_API, got
             return out
         res = _bedrock.converse(
-            modelId=MODEL_AUX, system=[{"text": system}],
+            modelId=bedrock_id(MODEL_AUX), system=[{"text": system}],
             messages=[{"role": "user", "content": [{"text": text}]}],
             inferenceConfig={"maxTokens": max_tokens},
             additionalModelRequestFields={"output_config": {"effort": "low"}},

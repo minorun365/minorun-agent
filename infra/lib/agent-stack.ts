@@ -10,6 +10,7 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
+import { BedrockProfiles } from './bedrock-profiles.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,6 +53,12 @@ export class AgentStack extends cdk.Stack {
         `arn:${this.partition}:bedrock:*:${this.account}:inference-profile/*`,
       ],
     }));
+    // このアプリ専用の推論プロファイル（回答・補助・Ergo）。Bedrock を呼ぶときだけ使い、費用を別に数える（bedrock-profiles.ts）
+    const profiles = new BedrockProfiles(this, 'agent');
+    profiles.add('AnswerProfile', 'global.anthropic.claude-sonnet-5-5', 'answer');
+    profiles.add('AuxProfile', 'global.anthropic.claude-haiku-5-5', 'aux');
+    profiles.add('ErgoProfile', 'us.amazon.ergo-1.0', 'ergo');
+    profiles.grant(role);
     role.addToPolicy(new iam.PolicyStatement({ actions: ['logs:DescribeLogGroups'], resources: ['*'] }));
     role.addToPolicy(new iam.PolicyStatement({
       actions: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
@@ -199,6 +206,7 @@ export class AgentStack extends cdk.Stack {
         CLAUDE_CREDITS: CLAUDE_CREDITS_ENV,
         CREDIT_RESET_DAY: process.env.CREDIT_RESET_DAY ?? '3',
         MODEL_AUX: 'global.anthropic.claude-haiku-5-5',
+        BEDROCK_PROFILES: profiles.env(),
         MAIN_EFFORT: 'low',
         TOOLS_GATEWAY_URL: props.toolsGateway.mcpUrl,
         KNOWLEDGE_BUCKET: props.knowledgeBucketName,

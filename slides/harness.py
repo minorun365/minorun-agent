@@ -20,6 +20,9 @@ REGION = os.environ.get("AWS_REGION", "us-west-2")
 HARNESS_ARN = os.environ.get("HARNESS_ARN", "")
 BEDROCK_MODEL = os.environ.get("SLIDES_MODEL", "global.anthropic.claude-opus-5-5")
 API_MODEL = os.environ.get("SLIDES_API_MODEL", "claude-opus-5-5")
+# Bedrock を呼ぶときだけ使う、このアプリ専用の推論プロファイル（モデル名→ARN。CDK の BEDROCK_PROFILES）。
+# CloudWatch にプロファイル単位で載り、同じアカウントの別作業と混ざらない。記録は元のモデル名のまま（2026-12-04）
+BEDROCK_PROFILES = json.loads(os.environ.get("BEDROCK_PROFILES") or "{}")
 MAX_TOKENS = 32000
 
 client = boto3.client("bedrock-agentcore", region_name=REGION,
@@ -29,7 +32,7 @@ client = boto3.client("bedrock-agentcore", region_name=REGION,
 def model_config(route):
     if route == "api":
         return {"liteLlmModelConfig": {"modelId": f"anthropic/{API_MODEL}", "apiKeyArn": credit.KEY_ARN, "maxTokens": MAX_TOKENS}}
-    return {"bedrockModelConfig": {"modelId": BEDROCK_MODEL, "maxTokens": MAX_TOKENS}}
+    return {"bedrockModelConfig": {"modelId": BEDROCK_PROFILES.get(BEDROCK_MODEL, BEDROCK_MODEL), "maxTokens": MAX_TOKENS}}
 
 
 PERMANENT = re.compile(r"credit balance|billing|insufficient|quota|payment|401|402|403|authenticat|permission|invalid.{0,10}api.?key|revoked",

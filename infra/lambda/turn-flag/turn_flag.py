@@ -14,6 +14,9 @@ import claude_credits
 import pack  # S3 の版の指示文（リファクタ段階2。agent/pack.py と同じ中身）
 
 MODEL = os.environ["MODEL_ID"]
+# Bedrock を呼ぶときだけ使う、このアプリ専用の推論プロファイル（モデル名→ARN。CDK の BEDROCK_PROFILES）。
+# CloudWatch にプロファイル単位で載り、同じアカウントの別作業と混ざらない。記録は元のモデル名のまま（2026-12-04）
+BEDROCK_PROFILES = json.loads(os.environ.get("BEDROCK_PROFILES") or "{}")
 TABLE = os.environ["LOG_TABLE"]
 STATE_TABLE = os.environ["STATE_TABLE"]
 TOPIC = os.environ["TOPIC_ARN"]
@@ -83,7 +86,7 @@ def _ask(text):
             API["busy_until"] = time.time() + 60
             claude_credits.log("busy", c, reason=type(e).__name__, detail=str(e)[:300])
     res = bedrock.converse(
-        modelId=MODEL, system=[{"text": system}],
+        modelId=BEDROCK_PROFILES.get(MODEL, MODEL), system=[{"text": system}],
         messages=[{"role": "user", "content": [{"text": text}]}],
         # 考える分にもトークンを使うので、上限は本文より十分大きくする（少ないと本文が空で返る）
         inferenceConfig={"maxTokens": 2000},

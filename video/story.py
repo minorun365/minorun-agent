@@ -24,6 +24,9 @@ from botocore.config import Config
 REGION = os.environ.get("AWS_REGION", "us-west-2")
 MODEL = os.environ.get("VIDEO_MODEL", "global.anthropic.claude-opus-5-5")
 API_MODEL = os.environ.get("VIDEO_API_MODEL", "claude-opus-5-5")
+# Bedrock を呼ぶときだけ使う、このアプリ専用の推論プロファイル（モデル名→ARN。CDK の BEDROCK_PROFILES）。
+# CloudWatch にプロファイル単位で載り、同じアカウントの別作業と混ざらない。記録は元のモデル名のまま（2026-12-04）
+BEDROCK_PROFILES = json.loads(os.environ.get("BEDROCK_PROFILES") or "{}")
 EFFORT = os.environ.get("VIDEO_EFFORT", "medium")
 BATCH = 10
 
@@ -67,7 +70,7 @@ def _ask_bedrock(parts, rules, max_tokens):
                                 config=Config(read_timeout=600, connect_timeout=10, retries={"max_attempts": 2}))
     content = [{"image": {"format": "jpeg", "source": {"bytes": p["image"]}}} if "image" in p else {"text": p["text"]}
                for p in parts]
-    res = _bedrock.converse(modelId=MODEL, system=[{"text": rules}], messages=[{"role": "user", "content": content}],
+    res = _bedrock.converse(modelId=BEDROCK_PROFILES.get(MODEL, MODEL), system=[{"text": rules}], messages=[{"role": "user", "content": content}],
                             inferenceConfig={"maxTokens": max_tokens},
                             additionalModelRequestFields={"output_config": {"effort": EFFORT}})
     u = res.get("usage", {})

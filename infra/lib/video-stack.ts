@@ -11,6 +11,7 @@ import * as cr from 'aws-cdk-lib/custom-resources';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
+import { BedrockProfiles } from './bedrock-profiles.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -83,6 +84,10 @@ export class VideoStack extends cdk.Stack {
         `arn:${this.partition}:bedrock:*:${this.account}:inference-profile/global.anthropic.claude-opus-5-5*`,
       ],
     }));
+    // このアプリ専用の推論プロファイル。Bedrock を呼ぶときだけ使い、費用を別に数える（bedrock-profiles.ts）
+    const profiles = new BedrockProfiles(this, 'video');
+    profiles.add('WriterProfile', 'global.anthropic.claude-opus-5-5', 'writer');
+    profiles.grant(role);
     this.bucket.grantReadWrite(role, 'v/*');
     // 資料は読んだらすぐ消す（残りも置き場の期限の1日で消える）
     role.addToPolicy(new iam.PolicyStatement({
@@ -107,6 +112,7 @@ export class VideoStack extends cdk.Stack {
         VIDEO_MODEL: 'global.anthropic.claude-opus-5-5',
         VIDEO_API_MODEL: 'claude-opus-5-5',
         VIDEO_EFFORT: 'medium',
+        BEDROCK_PROFILES: profiles.env(),
         ANTHROPIC_PRIMARY: 'on',
         // Claude API のクレジット（期限の近い順に使う）。中身は claude-credits.ts
         CLAUDE_CREDITS: CLAUDE_CREDITS_ENV,

@@ -35,7 +35,9 @@ import urllib.request
 import uuid
 
 import boto3
+import bedrock_profiles
 import periods
+import credits_view
 import slides_view
 import videos_view
 from transport_errors import read_errors, error_card, error_details
@@ -76,19 +78,22 @@ PRICE = {
     "haiku": {"in": 0.10, "out": 0.50, "cache_read": 0.01, "cache_write": 0.125},
     # スライド作成機能。global の単価（料金 API pricing:GetProducts、2026-11-15 に確かめた値）
     "opus": {"in": 4.00, "out": 20.00, "cache_read": 0.20, "cache_write": 5.00},
+    # Ergo の会話の回答（US の推論プロファイル。2026-12-02 モデルカードで確認。agent/usage.py の RATES と同じ）
+    "ergo": {"in": 1.10, "out": 3.30, "cache_read": 0.033, "cache_write": 1.375},
     "vcpu_hour": 0.1276,
     "gb_hour": 0.0169,
     "web_search": 0.007,      # 1件（$7 / 1,000件）
     "brave": 0.005,           # 1件（$5 / 1,000件）
     "kb_retrieve": 0.001,     # 1件
 }
+# 元の推論プロファイル。アカウント全体の値なので、このアプリ専用の推論プロファイルへ切り替える前の時間だけ使う（bedrock_profiles.py）
 MODELS = {"sonnet": "global.anthropic.claude-sonnet-5-5", "haiku": "global.anthropic.claude-haiku-5-5",
-          "opus": "global.anthropic.claude-opus-5-5"}
+          "opus": "global.anthropic.claude-opus-5-5", "ergo": "us.amazon.ergo-1.0"}
 TOKEN_METRICS = {"in": "InputTokenCount", "out": "OutputTokenCount",
                  "cache_read": "CacheReadInputTokenCount", "cache_write": "CacheWriteInputTokenCount"}
 # Claude API（Anthropic）で呼んだモデル。AWS/Bedrock のメトリクスには載らないので、1問1行の表の usage.calls から足す
 API_MODELS = {"claude-sonnet-5-5"}
-LABELS = {"claude_api": "Sonnet 5.5（回答・Claude API）", "opus_api": "Opus 5.5（スライド作成・Claude API）", "video_api": "Opus 5.5（解説動画・Claude API）", "sonnet": "Sonnet 5.5（回答・Bedrock）", "haiku": "Haiku 5.5（判定・要約・候補）", "opus": "Opus 5.5（スライド作成）", "runtime": "AgentCore Runtime",
+LABELS = {"claude_api": "Sonnet 5.5（回答・Claude API）", "opus_api": "Opus 5.5（スライド作成・Claude API）", "video_api": "Opus 5.5（解説動画・Claude API）", "sonnet": "Sonnet 5.5（回答・Bedrock）", "haiku": "Haiku 5.5（判定・要約・候補）", "opus": "Opus 5.5（スライド作成）", "ergo": "Amazon Ergo（回答・Bedrock）", "runtime": "AgentCore Runtime",
           "web_search": "AgentCore Web Search", "brave": "Brave", "x": "X検索", "kb": "ナレッジベースの検索"}
 REASONS = {"per_minute": "1分の上限", "daily_limit": "1日の上限", "bad_id": "IDの形", "too_long": "文字数", "stopped": "停止中", "banned": "利用停止"}
 FLAG_LABELS = {"off_topic": "目的外", "injection": "指示の書き換え", "personal_info": "個人情報", "bug_report": "不具合の報告", "abuse": "良識の逸脱"}
@@ -124,9 +129,17 @@ def _metrics(start, end, period):
             "Period": period, "Stat": "Sum"}})
         keys.append(key)
 
+    # Bedrock は、このアプリ専用の推論プロファイルの分と、切り替え前の時間のための元の推論プロファイルの分を取り、後で時台ごとに組む
+    try:
+        profiles = bedrock_profiles.load()
+    except Exception as e:
+        print(json.dumps({"bedrock_profiles": "failed", "error": type(e).__name__}))
+        profiles = {}
     for model, model_id in MODELS.items():
         for kind, name in TOKEN_METRICS.items():
-            add((model, kind), "AWS/Bedrock", name, {"ModelId": model_id})
+            add((model, kind, "system"), "AWS/Bedrock", name, {"ModelId": model_id})
+            for profile_id, _ in profiles.get(model, []):
+                add((model, kind, "app", profile_id), "AWS/Bedrock", name, {"ModelId": profile_id})
     for arn in RUNTIME_ARNS:
         rt = {"Resource": arn, "Service": "AgentCore.Runtime"}
         add("vcpu", "AWS/Bedrock-AgentCore", "CPUUsed-vCPUHours", rt)
@@ -146,6 +159,17 @@ def _metrics(start, end, period):
         if not res.get("NextToken"):
             break
         kwargs["NextToken"] = res["NextToken"]
+    for model in MODELS:
+        cut = bedrock_profiles.cutover(profiles, model, periods.zone())
+        for kind in TOKEN_METRICS:
+            app = {}
+            for key, series in out.items():
+                if key[:3] == (model, kind, "app"):
+                    for h, v in series.items():
+                        app[h] = app.get(h, 0.0) + v
+            out[(model, kind)] = bedrock_profiles.merge(out.pop((model, kind, "system")), app, cut)
+    for key in [k for k in out if isinstance(k, tuple) and len(k) == 4]:
+        del out[key]
     return out
 
 
@@ -321,6 +345,14 @@ def _save_pace(now):
     ddb.put_item(TableName=AUDIENCE_TABLE, Item={**PACE_KEY, "at": {"N": str(time.time())},
                                                  "v": {"S": json.dumps(out)}})
     return out
+
+
+def _api_usd(start, end):
+    """start〜end に Claude API（Anthropic のクレジット）で払った額。回答・スライド・動画の合計"""
+    fo = TASKS.submit(slides_view.api_usd_by_hour, start, end)
+    fv = TASKS.submit(videos_view.api_usd_by_hour, start, end)
+    rows = _rows(start, end, ["created_at", "usage.calls"])
+    return _api_cost(rows) + sum(fo.result().values()) + sum(fv.result().values())
 
 
 def _compute_pace(now):
@@ -1224,6 +1256,7 @@ section.panel{display:none}section.panel.on{display:block}
  .cols .list,.cols .hour-rows{max-height:none;overflow:visible}.ans{max-width:920px}
 }
 """
+CSS += credits_view.CSS  # 要約の「現在のクレジット」
 
 
 CSS += """
@@ -1381,7 +1414,7 @@ def _yen(usd):
     return f"{usd * YEN:,.0f}円"
 
 
-def _summary_html(d, ban=None):
+def _summary_html(d, ban=None, credits=False):
     def usd(v, decimals=0):
         return f"${v:,.{decimals}f}<small>（約{_yen(v)}）</small>"
     rej = sum(d["rejected"].values()) if d["rejected"] is not None else "—"
@@ -1420,6 +1453,7 @@ def _summary_html(d, ban=None):
 {ban_card}
 <div class="card stat rejected"><div class="k">この日に断った数（全利用）</div><div class="v">{rej}</div></div>
 </div>
+{credits_view.render(credits_view.load(ddb)) if credits else ""}
 <div class="card breakdown"><h2>この日の費用内訳</h2>{cost_rows}</div>"""
 
 
@@ -1708,7 +1742,7 @@ def render(view, day, page, f=None, u=None, qid=None, group="registered"):
                                 ("videos", f'動画<span class="tab-count">{videos_count}</span>' if videos_count else "動画")))
     keep = None if view == "sum" else view
     controls = _period_controls(d, view, u, f, group)
-    summary_html = _summary_html(d, ban)
+    summary_html = _summary_html(d, ban, credits=view == "sum")
     recent_html = ""
     if view == "sum":
         # 直近の質問は自由入力だけ（候補ボタン・用意した質問は除き、来場者が自分で打った質問を見る）
@@ -1970,6 +2004,11 @@ def handler(event, _context):
             _save_pace(d["now"])
         except Exception as e:
             print(json.dumps({"pace_save": "failed", "error": type(e).__name__}))
+        try:
+            # クレジットの残り（Claude API の概算と AWS の請求の値）も同じく表へ置く
+            credits_view.save(d["now"], _api_usd, ddb)
+        except Exception as e:
+            print(json.dumps({"credits_save": "failed", "error": type(e).__name__}))
         print(json.dumps({"_aws": {"Timestamp": int(d["now"].timestamp() * 1000), "CloudWatchMetrics": [{
             "Namespace": "MinorunAgent", "Dimensions": [[]],
             "Metrics": [{"Name": "Rolling30DayCostUsd", "Unit": "None"}]}]},

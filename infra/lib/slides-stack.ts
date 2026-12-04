@@ -10,6 +10,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
+import { BedrockProfiles } from './bedrock-profiles.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -122,6 +123,12 @@ export class SlidesStack extends cdk.Stack {
       }),
     });
     harnessRole.addToPolicy(new iam.PolicyStatement({ actions: ['ecr:GetAuthorizationToken'], resources: ['*'] }));
+    // このアプリ専用の推論プロファイル（書く Opus・PDF を読む Sonnet）。Bedrock を呼ぶときだけ使い、費用を別に数える（bedrock-profiles.ts）
+    const profiles = new BedrockProfiles(this, 'slides');
+    profiles.add('WriterProfile', 'global.anthropic.claude-opus-5-5', 'writer');
+    profiles.add('ParseProfile', 'global.anthropic.claude-sonnet-5-5', 'parse');
+    profiles.grant(workerRole);
+    profiles.grant(harnessRole);
     image.repository.grantPull(harnessRole);
     harnessRole.addToPolicy(new iam.PolicyStatement({
       actions: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents', 'logs:DescribeLogStreams', 'logs:DescribeLogGroups'],
@@ -204,6 +211,7 @@ export class SlidesStack extends cdk.Stack {
       // 2026-11-15 みのるん決定（賢い方の Opus）。Bedrock の利用規約の同意は同日に済ませた
       SLIDES_MODEL: 'global.anthropic.claude-opus-5-5',
       SLIDES_EFFORT: 'medium',
+      BEDROCK_PROFILES: profiles.env(),
       // Harness を使えなかったときの書き方（1回書かせて測る）は、回答と同じ ID 連携で Claude API を先に使う（2026-11-15 みのるん指示）
       ANTHROPIC_PRIMARY: 'on',
       SLIDES_API_MODEL: 'claude-opus-5-5',

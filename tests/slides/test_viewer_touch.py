@@ -16,7 +16,7 @@ import handler  # noqa: E402
 
 class ViewerTouchTests(unittest.TestCase):
     def setUp(self):
-        self.page = handler.VIEWER.format(title="t", pages=3, url="u/", og="u/og.jpg", site="s", save="",
+        self.page = handler.VIEWER.format(title="t", pages=3, url="u/", og="u/og.jpg", site="s", save="", ver=1,
                                           **handler.viewer_texts("t", "u/", ["https://example.com/a"]))
 
     def rule(self, selector):

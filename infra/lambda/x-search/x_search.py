@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import os
 import re
+import time
 from zoneinfo import ZoneInfo
 import urllib.error
 import urllib.parse
@@ -91,12 +92,23 @@ def handler(event, context):
     try:
         if not _reserve(reserve):
             return {'status': 'budget_exceeded', 'results': [], 'note': '検索できない状態。検索0件とは異なる。'}
-        data = _get(path, params)
+        try:
+            data = _get(path, params)
+        except urllib.error.HTTPError as e:
+            # X API の一時的な 5xx は1回だけ取り直す（取得の上限12秒×2が Lambda の20秒を超えないよう、時間切れは取り直さない）
+            if e.code < 500:
+                raise
+            print(json.dumps({'x_search_retry': f'http_{e.code}', 'operation': operation}))
+            time.sleep(1)
+            data = _get(path, params)
     except urllib.error.HTTPError as e:
+        # 見回り（infra/scripts/daily_check.py）が数える。検索語・認証値は残さない。
+        print(json.dumps({'x_search_error': f'http_{e.code}', 'operation': operation}))
         return {'status': 'unavailable', 'http_status': e.code, 'results': [], 'reserved_usd': reserve / 100,
                 'note': 'APIの取得に失敗。人物・投稿が存在しない根拠にしない。'}
     except Exception:
         # 認証値や検索語を含みうる例外文字列をログ・モデルへ渡さない。
+        print(json.dumps({'x_search_error': 'exception', 'operation': operation}))
         return {'status': 'unavailable', 'results': [], 'reserved_usd': reserve / 100}
     rows = data.get('data', [])
     if isinstance(rows, dict):

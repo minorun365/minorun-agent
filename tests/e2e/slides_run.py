@@ -77,11 +77,16 @@ def final_log(runtime_id, job, since_ms):
     return recs
 
 
-def run(runtime, name, case, timeout):
-    job = secrets.token_urlsafe(12).replace("-", "a").replace("_", "b")
+def run(runtime, name, case, timeout, job=None):
+    # job を渡すと、公開済みのスライドを同じ URL のまま作り直す（status.json の持ち主などの項目は残す）
+    keep = {}
+    if job:
+        keep = json.loads(s3.get_object(Bucket=BUCKET, Key=f"s/{job}/status.json")["Body"].read())
+        keep = {k: v for k, v in keep.items() if k not in ("stage", "at", "detail", "error", "title", "pages")}
+    job = job or secrets.token_urlsafe(12).replace("-", "a").replace("_", "b")
     started = int(time.time() * 1000)
     s3.put_object(Bucket=BUCKET, Key=f"s/{job}/status.json", ContentType="application/json", CacheControl="no-cache, max-age=0",
-                  Body=json.dumps({"stage": "queued", "kind": "topic" if "topic" in case else "article", "at": int(time.time()),
+                  Body=json.dumps({**keep, "stage": "queued", "kind": "topic" if "topic" in case else "article", "at": int(time.time()),
                                     **({"basis": case["basis"]} if "basis" in case else {})}).encode())
     body = {"job": job, "user": "e2e", **case}
     # ARN の「/」をそのまま送るとプロキシ越しで 404 になる環境があるので、ID とアカウントで呼ぶ（API の決まりで同じ意味）
@@ -152,13 +157,14 @@ def main():
     ap.add_argument("--runtime", required=True)
     ap.add_argument("--case", default="all")
     ap.add_argument("--timeout", type=int, default=2700)
+    ap.add_argument("--job", help="公開済みのスライドの番号。同じ URL のまま作り直す（--case は1つだけ）")
     ap.add_argument("--url", help="article の記事を差し替える（公開元の表記を確かめるときなど）")
     a = ap.parse_args()
     names = list(CASES) if a.case == "all" else [a.case]
     bad = 0
     for name in names:
         case = dict(CASES[name], url=a.url, ask="") if a.url and name == "article" else CASES[name]
-        job, ng, info = run(a.runtime, name, case, a.timeout)
+        job, ng, info = run(a.runtime, name, case, a.timeout, a.job)
         print(json.dumps({"case": name, "job": job, "ng": ng, **info}, ensure_ascii=False, indent=1))
         bad += bool(ng)
     sys.exit(1 if bad else 0)

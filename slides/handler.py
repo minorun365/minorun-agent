@@ -29,6 +29,7 @@ from pptx.util import Emu
 import claude_credits
 import credit
 import harness
+import polish
 import turn_wait
 from core.prompts import HARNESS_RULES, RULES, TOPIC_RULES
 from url_reader import read_document, read_url
@@ -37,6 +38,9 @@ REGION = os.environ.get("AWS_REGION", "us-west-2")
 BUCKET = os.environ["SLIDES_BUCKET"]
 SITE = os.environ.get("SITE_URL", "https://agent.minoruonda.com").rstrip("/")
 MODEL = os.environ.get("SLIDES_MODEL", "global.anthropic.claude-opus-5-5")
+# Bedrock を呼ぶときだけ使う、このアプリ専用の推論プロファイル（モデル名→ARN。CDK の BEDROCK_PROFILES）。
+# CloudWatch にプロファイル単位で載り、同じアカウントの別作業と混ざらない。記録は元のモデル名のまま（2026-12-04）
+BEDROCK_PROFILES = json.loads(os.environ.get("BEDROCK_PROFILES") or "{}")
 EFFORT = os.environ.get("SLIDES_EFFORT", "medium")
 HERE = Path(__file__).parent
 THEME = HERE / "theme" / "minorun-glass.css"
@@ -137,7 +141,7 @@ def ask_model(messages, rules=RULES):
             claude_credits.log("busy", c, reason=type(e).__name__, detail=str(e)[:300])
             break
     res = bedrock.converse(
-        modelId=MODEL, system=[{"text": rules}], messages=messages,
+        modelId=BEDROCK_PROFILES.get(MODEL, MODEL), system=[{"text": rules}], messages=messages,
         inferenceConfig={"maxTokens": 16000},
         additionalModelRequestFields={"output_config": {"effort": EFFORT}})
     text = "".join(c.get("text", "") for c in res["output"]["message"]["content"])
@@ -377,12 +381,12 @@ footer .note{{margin:18px 0 0;font-size:12px;line-height:1.75}}
 </head>
 <body>
 <header><h1>{title}</h1>{save}<a class="share" href="{share}" target="_blank" rel="noopener">Xでシェア</a></header>
-<div class="stage"><img id="slide" src="01.webp" alt="1ページ目"></div>
+<div class="stage"><img id="slide" src="01.webp?v={ver}" alt="1ページ目"></div>
 <div class="nav"><button id="prev" aria-label="前へ">&#8592;</button><span class="count" id="count">1 / {pages}</span><button id="next" aria-label="次へ">&#8594;</button></div>
 <footer>{footer}</footer>
 <script>
 const N={pages};let i=1;const img=document.getElementById('slide'),count=document.getElementById('count');
-const name=(n)=>String(n).padStart(2,'0')+'.webp';
+const name=(n)=>String(n).padStart(2,'0')+'.webp?v={ver}';
 function show(n){{i=Math.min(N,Math.max(1,n));img.src=name(i);img.alt=i+'ページ目';count.textContent=i+' / '+N;
 document.getElementById('prev').disabled=i===1;document.getElementById('next').disabled=i===N;
 if(i<N){{const p=new Image();p.src=name(i+1);}}}}
@@ -486,13 +490,21 @@ def publish(job, work, md, sources, pages):
         Image.open(p).convert("RGB").save(j, "JPEG", quality=92, subsampling=0)
         jpgs.append(j)
     upload_pptx(job, build_pptx(jpgs, work / "deck.pptx"), title)
+    # 同じ番号で作り直したときに、1年キャッシュした古い画像を出さないよう、画像と PPTX の URL に版を付ける（2026-12-03）
+    ver = int(time.time())
+    keep = {f.with_suffix(".webp").name for f in files}
+    for obj in s3.list_objects_v2(Bucket=BUCKET, Prefix=base).get("Contents", []):
+        rel = obj["Key"][len(base):]
+        if re.fullmatch(r"\d+\.webp", rel) and rel not in keep:  # 作り直して減ったページ
+            s3.delete_object(Bucket=BUCKET, Key=obj["Key"])
     viewer = f"{SITE}/{base}"
-    page = VIEWER.format(title=html.escape(title), pages=pages, url=viewer, og=viewer + "og.jpg", site=SITE, save=SAVE,
+    page = VIEWER.format(title=html.escape(title), pages=pages, url=viewer, og=viewer + f"og.jpg?v={ver}", site=SITE,
+                         save=SAVE.replace('href="deck.pptx"', f'href="deck.pptx?v={ver}"'), ver=ver,
                          **viewer_texts(title, viewer, sources))
     s3.put_object(Bucket=BUCKET, Key=base + "index.html", Body=page.encode(),
                   ContentType="text/html; charset=utf-8", CacheControl="public, max-age=300")
     s3.put_object(Bucket=BUCKET, Key=base + "deck.md", Body=md.encode(), ContentType="text/markdown; charset=utf-8")
-    return title, viewer
+    return title, viewer, ver
 
 
 async def read_sources(urls):
@@ -564,7 +576,7 @@ def parse_document(doc):
                  if doc["kind"] == "pdf" else {"image": {"format": doc["kind"], "source": {"bytes": part}}})
         ask = PARSE_ASK + (f"（この部分は資料の p.{first} からです。見出しの番号もそこから数えてください）" if first > 1 else "")
         try:
-            res = bedrock.converse(modelId=PARSE_MODEL, system=[{"text": PARSE_RULES}],
+            res = bedrock.converse(modelId=BEDROCK_PROFILES.get(PARSE_MODEL, PARSE_MODEL), system=[{"text": PARSE_RULES}],
                                    messages=[{"role": "user", "content": [block, {"text": ask}]}],
                                    inferenceConfig={"maxTokens": 16000})
         except Exception as e:  # 読めない部分は飛ばし、全部だめなら「読めませんでした」へ
@@ -734,6 +746,16 @@ def prepare(d, body, meta):
     return md, assets, dropped
 
 
+def polished(job, body, usage):
+    """英語の原文を見せない別の呼び出しで、日本語の言い回しだけを直させる（slides/polish.py）"""
+    t = time.time()
+    body, u, taken = polish.polish(body, ask_model)
+    if u:
+        usage.append(u)
+    print(json.dumps({"job": job, "polish": taken, "seconds": round(time.time() - t, 1)}))
+    return body
+
+
 def with_harness(job, prompt, rules, domain, refs, work, usage):
     """Harness のエージェントに書かせ、焼いて測るところまで自分で回させる。返すのは (md, result, assets)。
     deck.md を受け取れなかったら None（呼び出し側が従来の書き方で作り直す）"""
@@ -770,7 +792,9 @@ def with_harness(job, prompt, rules, domain, refs, work, usage):
             s3.delete_object(Bucket=BUCKET, Key=obj["Key"])
     if NO_ARTICLE in body:
         raise NotADeck("no_article")
-    status(job, "checking", detail="最後の検査をしています")  # Harness が焼いて見直したあとなので、段階は戻さない
+    status(job, "checking", detail="日本語を読み直しています")  # Harness が焼いて見直したあとなので、段階は戻さない
+    body = polished(job, body, usage)
+    status(job, "checking", detail="最後の検査をしています")
     md, assets, dropped = prepare(inbox, body, meta)
     result = render(md, work, assets)
     print(json.dumps({"job": job, "engine": "harness", "figs": sum(k.startswith("fig/") for k in assets),
@@ -786,6 +810,7 @@ def oneshot(job, prompt, rules, domain, refs, work, usage):
     usage.append(u)
     if NO_ARTICLE in raw:  # 焼いて直させる往復に入る前に打ち切る
         raise NotADeck("no_article")
+    raw = polished(job, raw, usage)
     md = deck(fix_cover(clean(raw)), domain, refs)
     status(job, "rendering")
     result = render(md, work)
@@ -847,9 +872,9 @@ def handler(event, context):
             md, result, assets = made
         ensure_deck(md)
         md, result = shrink_to_fit(md, result, work, assets)
-        title, viewer = publish(job, work, md, sources, result["pages"])
+        title, viewer, ver = publish(job, work, md, sources, result["pages"])
         usd = sum(x["input"] * 4 + x["output"] * 20 for x in usage) / 1_000_000
-        status(job, "done", title=title, pages=result["pages"], viewer=viewer, thumb=viewer + "og.jpg")
+        status(job, "done", title=title, pages=result["pages"], viewer=viewer, thumb=viewer + f"og.jpg?v={ver}")
         print(json.dumps({"job": job, "ok": True, "kind": KIND["value"], "pages": result["pages"], "ng_left": len(result["ng"]),
                           "rounds": len(usage), "usage": usage, "usd": round(usd, 4),
                           "seconds": round(time.time() - started, 1)}))

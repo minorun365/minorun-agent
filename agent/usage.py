@@ -97,7 +97,14 @@ class _Metered:
 
 
 class MeteredModel(_Metered, BedrockModel):
-    pass
+    """Bedrock の呼び出し。送る直前の modelId だけを、このアプリ専用の推論プロファイルに替える。
+    設定の model_id は元のモデル名のまま残す（Strands は名前に claude が入るかで自動キャッシュを決め、記録と単価も名前で引くため）"""
+
+    def format_request(self, *args, **kwargs):
+        from settings import bedrock_id
+        request = super().format_request(*args, **kwargs)
+        request["modelId"] = bedrock_id(request["modelId"])
+        return request
 
 
 class MeteredAnthropicModel(_Metered, AnthropicModel):

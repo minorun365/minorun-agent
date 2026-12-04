@@ -21,7 +21,11 @@ import type { Construct } from 'constructs';
 import type { AgentStack } from './agent-stack.js';
 import type { EntryStack } from './entry-stack.js';
 import type { KnowledgeStack } from './knowledge-stack.js';
-import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
+import { BedrockProfiles } from './bedrock-profiles.js';
+import { CLAUDE_CREDITS_ENV, CLAUDE_CREDITS_VIEW_ENV } from './claude-credits.js';
+
+// 請求をまとめている管理アカウント（AWS のクレジットが付いている所）。未設定ならこのアカウント自身
+const AWS_PAYER_ACCOUNT = process.env.AWS_PAYER_ACCOUNT ?? cdk.Aws.ACCOUNT_ID;
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const authFile = path.join(currentDir, '../.auth.json');
@@ -275,8 +279,14 @@ export class WatchStack extends cdk.Stack {
         VIDEOS_TABLE: 'minorun-agent-videos',
         VIDEOS_BUCKET: `minorun-agent-videos-${this.account}`,
         VIDEOS_LOG_PREFIX: '/aws/bedrock-agentcore/runtimes/minorun_agent_video-',
+        // クレジットの状況（2026-12-02）。Claude API は一覧と台帳の尽きた印から概算し、AWS は管理アカウントの
+        // 読み取り専用ロール（billing:GetCredits だけ。CDK の管理外で、管理アカウントに手で作った）で読む
+        CLAUDE_CREDITS: CLAUDE_CREDITS_VIEW_ENV,
+        AWS_CREDITS_ROLE_ARN: `arn:${this.partition}:iam::${AWS_PAYER_ACCOUNT}:role/minorun-agent-credits-read`,
+        AWS_CREDITS_PAYER: AWS_PAYER_ACCOUNT,
       },
     });
+    usagePage.addToRolePolicy(new iam.PolicyStatement({ actions: ['sts:AssumeRole'], resources: [`arn:${this.partition}:iam::${AWS_PAYER_ACCOUNT}:role/minorun-agent-credits-read`] }));
     dynamodb.Table.fromTableName(this, 'SlidesTableByName', 'minorun-agent-slides').grant(usagePage, 'dynamodb:Scan');
     usagePage.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [`arn:${this.partition}:s3:::minorun-agent-slides-${this.account}/s/*/status.json`] }));
     usagePage.addToRolePolicy(new iam.PolicyStatement({ actions: ['logs:FilterLogEvents'], resources: [`${props.slides.logGroup}:*`, '/aws/lambda/minorun-agent-slides:*'].map((resourceName) => this.formatArn({ service: 'logs', resource: 'log-group', resourceName, arnFormat: cdk.ArnFormat.COLON_RESOURCE_NAME })) }));
@@ -289,6 +299,8 @@ export class WatchStack extends cdk.Stack {
     dynamodb.Table.fromTableName(this, 'ConversationLogByName', 'minorun-agent-conversations').grant(usagePage, 'dynamodb:Scan', 'dynamodb:Query');
     dynamodb.Table.fromTableName(this, 'TransportErrorsByName', 'minorun-agent-transport-errors').grant(usagePage, 'dynamodb:Query');
     usagePage.addToRolePolicy(new iam.PolicyStatement({ actions: ['cloudwatch:GetMetricData'], resources: ['*'] }));
+    // Bedrock の費用は、このアプリ専用の推論プロファイル（bedrock-profiles.ts）の分だけを数える。名前で一覧から引く
+    usagePage.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:ListInferenceProfiles'], resources: ['*'] }));
     usagePage.addToRolePolicy(new iam.PolicyStatement({
       actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
       resources: [this.formatArn({ service: 'dynamodb', resource: 'table', resourceName: 'minorun-agent-usage' })],
@@ -365,6 +377,9 @@ export class WatchStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     const haikuProfile = 'global.anthropic.claude-haiku-5-5';
+    // このアプリ専用の推論プロファイル。Bedrock を呼ぶときだけ使い、費用を別に数える（bedrock-profiles.ts）
+    const flagProfiles = new BedrockProfiles(this, 'flag');
+    flagProfiles.add('FlagProfile', haikuProfile, 'haiku');
     const turnFlag = new lambda.Function(this, 'TurnFlag', {
       functionName: 'minorun-agent-turn-flag',
       runtime: lambda.Runtime.PYTHON_3_14,
@@ -398,6 +413,7 @@ export class WatchStack extends cdk.Stack {
       logGroup: flagLogs,
       environment: {
         MODEL_ID: haikuProfile,
+        BEDROCK_PROFILES: flagProfiles.env(),
         // 仕分けも Claude API を先に使う（止めるときは off）。ID は agent-stack.ts の回答と同じルール
         ANTHROPIC_PRIMARY: 'on',
         MODEL_API: 'claude-haiku-5-5',
@@ -429,6 +445,7 @@ export class WatchStack extends cdk.Stack {
       resources: [`arn:${this.partition}:s3:::minorun-agent-knowledge-${this.account}/pack/*`],
     }));
     turnFlag.addToRolePolicy(new iam.PolicyStatement({ actions: ['sts:GetWebIdentityToken'], resources: ['*'] }));
+    flagProfiles.grant(turnFlag, ['bedrock:InvokeModel']);
     // Bedrock は Haiku 5.5 の global の推論プロファイル（と、その行き先のモデル）だけ
     turnFlag.addToRolePolicy(new iam.PolicyStatement({
       actions: ['bedrock:InvokeModel'],
