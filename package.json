@@ -17,7 +17,7 @@
     "test:e2e": "python3 tests/e2e/run.py"
   },
   "devDependencies": {
-    "@go-to-k/cdkd": "0.302.4",
+    "@cdkd/cli": "0.379.2",
     "@types/node": "^24.10.9",
     "aws-cdk-lib": "2.274.0",
     "constructs": "^10.4.5",
