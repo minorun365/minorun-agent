@@ -1,0 +1,4 @@
+# 環境ごとに違う ID（infra/scripts/domain.py が書く）
+.edge.json
+.watch-token
+.watch-session-secret
