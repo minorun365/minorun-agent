@@ -19,7 +19,7 @@
   "devDependencies": {
     "@cdkd/cli": "0.379.2",
     "@types/node": "^24.10.9",
-    "aws-cdk-lib": "2.274.0",
+    "aws-cdk-lib": "2.279.0",
     "constructs": "^10.4.5",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
