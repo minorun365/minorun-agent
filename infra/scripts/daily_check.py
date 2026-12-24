@@ -13,7 +13,7 @@ import boto3
 
 REGION = "us-west-2"
 JST = datetime.timezone(datetime.timedelta(hours=9))
-LAMBDAS = ["interceptor", "usage-page", "turn-metrics", "turn-flag", "sessions-refresh", "x-search", "prune-images"]
+LAMBDAS = ["interceptor", "usage-page", "turn-metrics", "turn-flag", "sessions-refresh", "x-search", "prune-images", "alarm-mail"]
 
 
 def insights(logs, groups, query, start, end):

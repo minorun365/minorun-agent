@@ -7,7 +7,6 @@ import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as cw from 'aws-cdk-lib/aws-cloudwatch';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
@@ -346,6 +345,33 @@ export class WatchStack extends cdk.Stack {
     });
     const alertTopic = new sns.Topic(this, 'CostAlertTopic', { topicName: 'minorun-agent-cost-alert' });
     alertTopic.addSubscription(new subs.EmailSubscription(props.budgetEmail));
+    // アラームのメールは、この Lambda が日本語の件名と本文に直して SNS へ渡す。
+    // SNS へ直接送ると、件名から日本語が落ち、アラームを作った直後にも「OK」のメールが届く
+    const alarmMail = new lambda.Function(this, 'AlarmMail', {
+      functionName: 'minorun-agent-alarm-mail',
+      runtime: lambda.Runtime.PYTHON_3_14,
+      architecture: lambda.Architecture.ARM_64,
+      handler: 'alarm_mail.handler',
+      code: lambda.Code.fromAsset(path.join(currentDir, '../lambda/alarm-mail'), { exclude: ['**/__pycache__', '**/*.pyc'] }),
+      timeout: cdk.Duration.seconds(15),
+      environment: {
+        APP_NAME: 'みのるんエージェント',
+        TOPIC_ARN: alertTopic.topicArn,
+        DASHBOARD_URL: `https://${this.region}.console.aws.amazon.com/cloudwatch/home?region=${this.region}#dashboards/dashboard/minorun-agent`,
+      },
+      logGroup: new logs.LogGroup(this, 'AlarmMailLogs', {
+        logGroupName: '/aws/lambda/minorun-agent-alarm-mail',
+        retention: logs.RetentionDays.SIX_MONTHS,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      }),
+    });
+    alertTopic.grantPublish(alarmMail);
+    alarmMail.addPermission('Alarms', {
+      principal: new iam.ServicePrincipal('lambda.alarms.cloudwatch.amazonaws.com'),
+      sourceAccount: this.account,
+      sourceArn: `arn:${this.partition}:cloudwatch:${this.region}:${this.account}:alarm:*`,
+    });
+    const mailAction: cw.IAlarmAction = { bind: () => ({ alarmActionArn: alarmMail.functionArn }) };
     const costAlarm = new cw.Alarm(this, 'EstimatedCostAlarm', {
       alarmName: 'minorun-agent-estimated-cost',  // 名前を変えると作り直しになるので英字のまま
       alarmDescription: `日本時間の当日利用額が1万円超（参考換算1ドル150円・概算）`,
@@ -355,7 +381,7 @@ export class WatchStack extends cdk.Stack {
       evaluationPeriods: 1,
       treatMissingData: cw.TreatMissingData.IGNORE,
     });
-    costAlarm.addAlarmAction(new cwActions.SnsAction(alertTopic));
+    costAlarm.addAlarmAction(mailAction);
     const rollingCostAlarm = new cw.Alarm(this, 'RollingCostAlarm', {
       alarmName: 'minorun-agent-rolling-30d-cost',
       alarmDescription: '直近30日間の利用額が3万円超（予測ではなく積算・参考換算1ドル150円・概算）',
@@ -365,7 +391,7 @@ export class WatchStack extends cdk.Stack {
       evaluationPeriods: 1,
       treatMissingData: cw.TreatMissingData.IGNORE,
     });
-    rollingCostAlarm.addAlarmAction(new cwActions.SnsAction(alertTopic));
+    rollingCostAlarm.addAlarmAction(mailAction);
 
 
     // 保存の瞬間の仕分け：新しい1行ごとに Haiku 5.5 に1回聞き、
@@ -505,13 +531,13 @@ export class WatchStack extends cdk.Stack {
       treatMissingData: cw.TreatMissingData.NOT_BREACHING,
     });
 
-    // 致命的なエラーのメール（2026-10-25、先行公開の開始に合わせて）。メールの件名はアラーム名がそのまま入るので日本語にする
+    // 致命的なエラーのメール（2026-10-25、先行公開の開始に合わせて）。メールの件名にはアラーム名を使うので日本語にする
     const mailAlarms: cw.IAlarm[] = [costAlarm, rollingCostAlarm];
     const alarm = (id: string, name: string, description: string, props2: Omit<cw.AlarmProps, 'alarmName' | 'alarmDescription'>) => {
       const a2 = new cw.Alarm(this, id, { alarmName: `みのるんエージェント｜${name}`, alarmDescription: description, ...props2 });
       mailAlarms.push(a2);
-      a2.addAlarmAction(new cwActions.SnsAction(alertTopic));
-      a2.addOkAction(new cwActions.SnsAction(alertTopic));
+      a2.addAlarmAction(mailAction);
+      a2.addOkAction(mailAction);
       return a2;
     };
     const fiveMin = cdk.Duration.minutes(5);
