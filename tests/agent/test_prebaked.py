@@ -1,5 +1,6 @@
 """用意した質問の事前回答：完全一致で引く・同じ速さで流す・会話と記録へ本番どおり残す。"""
 import asyncio
+import datetime
 import importlib
 import json
 import random
@@ -43,10 +44,23 @@ class Lookup(unittest.TestCase):
             self.assertIsNone(prebaked.lookup('締切は？', today='2026-10-31'))
 
     def test_suggestions_two_deep_and_one_other_topic(self):
-        items = prebaked.suggestions(prebaked.lookup('機内で眠るコツは？'), random.Random(1))
+        during = prebaked.after_event.FROM - datetime.timedelta(seconds=1)
+        items = prebaked.suggestions(prebaked.lookup('機内で眠るコツは？'), random.Random(1), during)
         self.assertEqual(len(items), 3)
         self.assertTrue(set(items[:2]) <= set(FIRST['機内で眠るコツは？']['next']))
         self.assertEqual(items[2], '会場同士は歩ける？')
+
+    def test_other_topic_after_the_event_is_never_onsite(self):
+        ae = prebaked.after_event
+        hidden = sorted(ae.HIDE)[0]
+        extra = {'re:Invent 2026の主な発表は？': {**FIRST['会場同士は歩ける？'], 'topic': 'recent-updates'},
+                 hidden: {**FIRST['会場同士は歩ける？'], 'topic': 'about-minorun-kag'}}
+        with mock.patch.dict(prebaked.FIRST, extra):
+            item = prebaked.lookup('機内で眠るコツは？')
+            after = {prebaked.suggestions(item, random.Random(i), ae.FROM)[2] for i in range(50)}
+            during = {prebaked.suggestions(item, random.Random(i), ae.FROM - datetime.timedelta(seconds=1))[2] for i in range(50)}
+        self.assertEqual(after, {'re:Invent 2026の主な発表は？'})
+        self.assertEqual(during, {'会場同士は歩ける？', *extra})
 
     def test_play_paces_like_the_model(self):
         waits = []

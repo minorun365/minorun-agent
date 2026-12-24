@@ -40,6 +40,7 @@ def values():
         "topics.JUDGE": topics.JUDGE,
         "topics.SUMMARY": topics.SUMMARY,
         "topics.NEXT": topics.NEXT,
+        "topics.NEXT_AFTER": topics.NEXT_AFTER,
         "research.CHECK": research.CHECK,
         # 保存後の見張りが仕分けに使う答える範囲（infra/lambda/turn-flag/turn_flag.py の _system()）
         "turn_flag.SCOPE": pack_text.TURN_FLAG_SCOPE,

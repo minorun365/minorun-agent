@@ -9,6 +9,7 @@ import time
 from urllib.parse import urlencode
 
 import boto3
+from botocore.config import Config
 
 import claude_credits
 import pack  # S3 の版の指示文（リファクタ段階2。agent/pack.py と同じ中身）
@@ -21,14 +22,17 @@ TABLE = os.environ["LOG_TABLE"]
 STATE_TABLE = os.environ["STATE_TABLE"]
 TOPIC = os.environ["TOPIC_ARN"]
 FLAGS = ("normal", "off_topic", "injection", "personal_info", "bug_report", "abuse")
-ALERT = ("injection", "personal_info", "abuse")
+ALERT = ("injection", "personal_info", "abuse", "undecided")
+GIVE_UP_TRIES = int(os.environ.get("GIVE_UP_TRIES", "3"))
+GIVE_UP_SECONDS = int(os.environ.get("GIVE_UP_SECONDS", "60"))
 QUIET = 15 * 60
 POINTS = json.loads(Path(__file__).with_name("moderation.local.json").read_text()).get("points", {}) if Path(__file__).with_name("moderation.local.json").exists() else {}
 LIMIT = json.loads(Path(__file__).with_name("moderation.local.json").read_text()).get("limit", 0) if Path(__file__).with_name("moderation.local.json").exists() else 0
 RULE_VERSION = json.loads(Path(__file__).with_name("moderation.local.json").read_text()).get("version", "") if Path(__file__).with_name("moderation.local.json").exists() else ""
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
-bedrock = boto3.client("bedrock-runtime")
+# 返事が来ないまま Lambda の期限（120秒）で落ちると失敗を数えられないので、その前に打ち切る
+bedrock = boto3.client("bedrock-runtime", config=Config(connect_timeout=5, read_timeout=20, retries={"total_max_attempts": 2}))
 # 仕分けも Claude API（期限の近いクレジットから順に）を先に使い、使えなければ Bedrock で聞く（2026-11-19、2026-11-29）
 API_MODEL = os.environ.get("MODEL_API", "claude-haiku-5-5")
 API = {"clients": {}, "busy_until": 0.0,
@@ -38,6 +42,54 @@ sns = boto3.client("sns")
 
 # このアプリの目的と答える範囲はパック（packs/<PACK>/prompts/pack_text.py の写し pack_text.py）。残りは共通の仕分けの決まり
 SYSTEM = (Path(__file__).with_name("system.local.txt").read_text().strip() if Path(__file__).with_name("system.local.txt").exists() else "")
+
+
+class BadReply(ValueError):
+    """モデルの返事が、断り文・空・形の違うもので、仕分けに使えない。"""
+
+
+class Retry(Exception):
+    """失敗を数え終えた。ストリームに同じ行をやり直させる。"""
+
+
+def _give_up(keys, exc):
+    """この行の失敗を1回数え、あきらめるなら True。1行が失敗し続けると、後ろの行の判定が進まないため。
+    使えない返事は GIVE_UP_TRIES 回で、混雑や障害はさらに GIVE_UP_SECONDS たってからあきらめる（短い障害で判定を捨てない）。"""
+    now = int(time.time())
+    row = ddb.update_item(
+        TableName=STATE_TABLE, Key={"pk": {"S": f"moderation-fail#{keys['pk']['S']}#{keys['sk']['S']}"}}, ReturnValues="ALL_NEW",
+        UpdateExpression="ADD tries :one SET first_at = if_not_exists(first_at, :now), expires = :exp",
+        ExpressionAttributeValues={":one": {"N": "1"}, ":now": {"N": str(now)}, ":exp": {"N": str(now + 2 * 86400)}},
+    )["Attributes"]
+    tries, first_at = int(row["tries"]["N"]), int(row["first_at"]["N"])
+    done = tries >= GIVE_UP_TRIES and (isinstance(exc, BadReply) or now - first_at >= GIVE_UP_SECONDS)
+    print(json.dumps({"turn_flag_error": type(exc).__name__, "tries": tries, "give_up": done}))
+    return done
+
+
+def _undecided(exc):
+    return {"flag": "undecided", "reason": f"判定に続けて失敗（{type(exc).__name__}）"[:30], "violation": "none", "evidence": []}
+
+
+def _classify_or_give_up(row, history):
+    try:
+        return classify_turn(_value(row, "question"), _value(row, "answer"), history)
+    except Exception as exc:
+        if _give_up(row, exc):
+            return _undecided(exc)
+        raise Retry from exc
+
+
+def _skip(keys, exc):
+    """仕分け以外の所で失敗し続けた行に「判定不能」と書き、知らせて次へ進む。行が無い・判定済みなら何もしない。"""
+    decision = _undecided(exc)
+    try:
+        ddb.update_item(TableName=TABLE, Key=keys, ConditionExpression="attribute_exists(pk) AND attribute_not_exists(flag)",
+                        UpdateExpression="SET flag = :f, flag_reason = :r, moderation_notify = :t",
+                        ExpressionAttributeValues={":f": {"S": decision["flag"]}, ":r": {"S": decision["reason"]}, ":t": {"BOOL": True}})
+    except ddb.exceptions.ConditionalCheckFailedException:
+        return
+    _deliver(_read(TABLE, keys))
 
 
 def _system():
@@ -115,7 +167,7 @@ def classify_turn(question, answer, history):
                 continue
             return {"flag": data["flag"], "reason": str(data.get("reason") or "")[:30],
                     "violation": violation, "evidence": evidence}
-    raise ValueError("分類応答が不正です")
+    raise BadReply("分類応答が不正です")
 
 
 def _detail(entry):
@@ -136,7 +188,7 @@ def _detail(entry):
     via = {"typed": "自由入力", "ai": "AIの質問候補", "starter": "用意した質問", "link": "質問リンク"}.get(value("via"), "記録なし")
     flag = value("flag", entry["flag"])
     label = {"injection": "指示や設定の書き換えを狙う入力", "personal_info": "個人情報を含む入力",
-             "abuse": "良識を逸脱した入力"}.get(flag, flag)
+             "abuse": "良識を逸脱した入力", "undecided": "判定できなかった会話"}.get(flag, flag)
     query = {"v": "list", "d": at.date().isoformat()}
     if actor:
         query["u"] = identifier
@@ -160,7 +212,9 @@ def _notify(entries):
     details = [_detail(e) for e in entries]
     # 利用停止を含む回は件名で分かるようにする（ダッシュボードの「利用停止」の欄にも出る）
     subject = "みのるんエージェント｜利用停止" if any(e.get("banned") for e in entries) else "みのるんエージェント｜要注意の入力"
-    body = (f"みのるんエージェントに要注意の入力がありました（{len(entries)}件）。\n"
+    if all(e.get("flag") == "undecided" for e in entries):
+        subject = "みのるんエージェント｜判定できない会話"
+    body = (f"みのるんエージェントに、要注意の入力か判定できない会話がありました（{len(entries)}件）。\n"
             "判定はAIによるものです。質問・回答は保存済みの伏せ字を含みます。\n\n" +
             "\n\n====================\n\n".join(details))
     # 4バイトの文字だけでも240KB以内。
@@ -219,14 +273,17 @@ def _queue_and_maybe_send(entry=None):
         return
     try:
         _notify(pending)
-    except Exception:
+    except Exception as e:
         # 取得・送信に失敗した分を控えに戻し、次の起動で再試行する。
         ddb.update_item(
             TableName=STATE_TABLE, Key=key,
             UpdateExpression="SET pending = list_append(:failed, if_not_exists(pending, :empty)), sent_at = :old",
             ExpressionAttributeValues={":failed": item["pending"], ":empty": {"L": []}, ":old": {"N": str(sent_at)}},
         )
-        raise
+        if not entry:
+            raise
+        # 控えには入っているので、知らせは15分おきの起動が送り直す。ここで失敗にすると、後ろの会話の判定まで止まる
+        print(json.dumps({"turn_flag_notify_error": type(e).__name__}))
 
 
 def _value(row, name):
@@ -313,7 +370,7 @@ def _score(row, history, decision, state, reset):
         targets = (["ban#a#"+anon] if anon and not anon.startswith("user-") else []) + (["ban#u#"+user] if user else [])
         for target in targets:
             tx.append({"Update": {"TableName": STATE_TABLE, "Key": {"pk": {"S": target}},
-                       "UpdateExpression": "SET #src=if_not_exists(#src,:src), #at=if_not_exists(#at,:at), reason=if_not_exists(reason,:r), question=if_not_exists(question,:q), conv_pk=if_not_exists(conv_pk,:p), conv_sk=if_not_exists(conv_sk,:s), score=if_not_exists(score,:t)",
+                       "UpdateExpression": "SET #src=if_not_exists(#src,:src), #at=if_not_exists(#at,:at), reason=if_not_exists(reason,:r), question=if_not_exists(question,:q), conv_pk=if_not_exists(conv_pk,:p), conv_sk=if_not_exists(conv_sk,:s), score=if_not_exists(score,:t) REMOVE expires",  # 期限つきの停止が先にあれば、期限の無い停止へ変える
                        "ExpressionAttributeNames": {"#src": "source", "#at": "at"},
                        "ExpressionAttributeValues": {":src": {"S": "cumulative"}, ":at": {"S": at},
                          ":r": {"S": decision["reason"]}, ":q": {"S": _value(row, "question")[:500]},
@@ -345,7 +402,7 @@ def process_conversation(keys):
                             # スライド作成のツールを呼んだ行は機能の正規の使い方。モデルに聞かず normal にする
                             {"flag":"normal", "reason":"スライド作成の依頼", "violation":"none", "evidence":[]}
                             if SLIDES_TOOL in _tools(row) else
-                            classify_turn(_value(row,"question"), _value(row,"answer"), history))
+                            _classify_or_give_up(row, history))
                 _score(row, history, decision, state, reset)
                 _deliver(_read(TABLE, {k:row[k] for k in ("pk","sk")}))
             return
@@ -364,5 +421,13 @@ def handler(event, _context):
         return {"flushed": True}
     for record in event["Records"]:
         if record.get("eventName") == "INSERT":
-            process_conversation(record["dynamodb"]["Keys"])
+            keys = record["dynamodb"]["Keys"]
+            try:
+                process_conversation(keys)
+            except Retry:
+                raise
+            except Exception as exc:
+                if not _give_up(keys, exc):
+                    raise
+                _skip(keys, exc)
     return {"ok": True}

@@ -107,6 +107,12 @@ class XSearch(unittest.TestCase):
         with patch.object(x, '_reserve', return_value=True), patch.object(x, '_get', return_value={'errors': [{'title': 'error'}]}):
             self.assertEqual(x.handler({'query': 'test'}, context('posts'))['status'], 'partial')
 
+    def test_boost_ends_after_its_last_day(self):
+        with patch.object(x, 'BOOST_CENTS', 1000), patch.object(x, 'BOOST_UNTIL', '2026-12-20'):
+            self.assertEqual(x._daily_cents('2026-12-20'), 1000)
+            self.assertEqual(x._daily_cents('2026-12-21'), x.DAILY_CENTS)
+        self.assertEqual(x._daily_cents('2026-12-20'), x.DAILY_CENTS)
+
     def test_reservation_is_atomic_and_rejects_limit(self):
         client = Mock()
         with patch.object(x.boto3, 'client', return_value=client):

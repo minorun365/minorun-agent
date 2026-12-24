@@ -211,8 +211,10 @@ class PageSourceTests(unittest.TestCase):
             "bans": [{"identifier": "A-9"}]}
         calls = []
 
-        def fake(url, timeout):
-            calls.append(url)
+        def fake(req, timeout):
+            self.assertEqual(req.get_header("X-page-token"), "token")
+            self.assertNotIn("token", req.full_url)  # 合言葉を URL に入れない
+            calls.append(req.full_url)
             return io.BytesIO(json.dumps(page).encode())
         start, end = dt.datetime(2026, 12, 19, 9, tzinfo=JST), dt.datetime(2026, 12, 19, 17, tzinfo=JST)
         with patch("urllib.request.urlopen", fake):
@@ -230,8 +232,10 @@ class PageSourceTests(unittest.TestCase):
         import io
         calls = []
 
-        def fake(url, timeout):
-            calls.append(url)
+        def fake(req, timeout):
+            self.assertEqual(req.get_header("X-page-token"), "token")
+            self.assertNotIn("token", req.full_url)  # 合言葉を URL に入れない
+            calls.append(req.full_url)
             return io.BytesIO(b'{"questions": [], "bans": []}')
         with patch("urllib.request.urlopen", fake):
             tq.fetch_page(dt.datetime(2026, 12, 18, 22, tzinfo=JST), dt.datetime(2026, 12, 19, 2, tzinfo=JST), "token")

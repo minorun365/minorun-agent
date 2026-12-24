@@ -161,13 +161,7 @@ export class WatchStack extends cdk.Stack {
         `arn:${this.partition}:logs:${this.region}:${this.account}:log-group:aws/spans:*`,
       ],
     }));
-    evalRole.addToPolicy(new iam.PolicyStatement({
-      actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-      resources: [
-        `arn:${this.partition}:bedrock:*::foundation-model/*`,
-        `arn:${this.partition}:bedrock:*:${this.account}:inference-profile/*`,
-      ],
-    }));
+    // 組み込みの評価はサービス側のモデルで動くので、Bedrock の権限は要らない。自作の評価を足すときは、使うモデルだけを許可する
     // 評価の観点は4つ：役に立つか、調べた結果に沿っているか（でっち上げないか）、
     // 指示（短さ・出典の付け方）を守ったか、ツールの選び方。評価の料金は観点の数に比例する
     const evaluators = ['Helpfulness', 'Faithfulness', 'InstructionFollowing', 'ToolSelectionAccuracy'];
@@ -199,11 +193,14 @@ export class WatchStack extends cdk.Stack {
         budgetLimit: { amount: props.dailyBudgetUsd, unit: 'USD' },
         costTypes: { includeCredit: false, includeRefund: false },
       },
-      // 費用メールは下の概算アラームへ集約し、予算からの重複通知を止める。
-      notificationsWithSubscribers: [],
+      // 下の概算アラームが数えるのはこのアプリの分だけなので、アカウント全体の実績が予算を超えたときは予算からも知らせる（2026-12-23）
+      notificationsWithSubscribers: [{
+        notification: { notificationType: 'ACTUAL', comparisonOperator: 'GREATER_THAN', threshold: 100, thresholdType: 'PERCENTAGE' },
+        subscribers: [{ subscriptionType: 'EMAIL', address: props.budgetEmail }],
+      }],
     });
 
-    // スマホ向けの1枚：今日の質問数・利用者数・概算コスト。関数URL＋合言葉（?k=）で開く。
+    // スマホ向けの1枚：今日の質問数・利用者数・概算コスト。画面は管理者のログイン、JSON は合言葉（ヘッダー x-page-token）で開く。
     // 15分おきにも動いて概算コストを MinorunAgent/EstimatedCostUsd に出し、手前の額でアラームが鳴る
     const pageLogs = new logs.LogGroup(this, 'UsagePageLogs', {
       logGroupName: '/aws/lambda/minorun-agent-usage-page',
@@ -332,10 +329,10 @@ export class WatchStack extends cdk.Stack {
       actions: ['cognito-idp:ListUsers'],
       resources: [this.formatArn({ service: 'cognito-idp', resource: 'userpool', resourceName: appAuth.userPoolId })],
     }));
-    // 外部のダッシュボード（USAGE_PAGE_ORIGIN）がブラウザから直接 JSON を読む（合言葉 ?k= はこれまでどおり必須）
+    // 外部のダッシュボード（USAGE_PAGE_ORIGIN）がブラウザから直接 JSON を読む（合言葉はヘッダー x-page-token で送る。必須）
     const pageUrl = usagePage.addFunctionUrl({
       authType: lambda.FunctionUrlAuthType.NONE,
-      cors: { allowedOrigins: [process.env.USAGE_PAGE_ORIGIN ?? 'https://dashboard.example.com'], allowedMethods: [lambda.HttpMethod.GET], maxAge: cdk.Duration.hours(1) },
+      cors: { allowedOrigins: [process.env.USAGE_PAGE_ORIGIN ?? 'https://dashboard.example.com'], allowedMethods: [lambda.HttpMethod.GET], allowedHeaders: ['x-page-token'], maxAge: cdk.Duration.hours(1) },
     });
     this.usagePageUrl = pageUrl;
     new cognito.CfnManagedLoginBranding(this, 'AdminLoginBranding', {
@@ -410,7 +407,8 @@ export class WatchStack extends cdk.Stack {
         assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
         managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole')],
       }),
-      timeout: cdk.Duration.seconds(60),
+      // Claude API と Bedrock の両方が返事をしない回でも、打ち切って失敗を数えられる長さ（turn_flag.py の _give_up）
+      timeout: cdk.Duration.seconds(120),
       memorySize: 256,
       logGroup: flagLogs,
       environment: {
@@ -433,6 +431,7 @@ export class WatchStack extends cdk.Stack {
     turnFlag.addEventSource(new sources.DynamoEventSource(props.agent.conversationLog, {
       startingPosition: lambda.StartingPosition.LATEST,
       batchSize: 1,
+      // 回数で打ち切らない。1行で失敗が続いたときは turn_flag.py の _give_up が「判定不能」と書いて次へ進む
       retryAttempts: -1,
       bisectBatchOnError: true,
       filters: [lambda.FilterCriteria.filter({ eventName: lambda.FilterRule.isEqual('INSERT') })],
@@ -527,6 +526,15 @@ export class WatchStack extends cdk.Stack {
         dimensionsMap: { Resource: props.entry.gateway.attrGatewayArn, Operation: 'InvokeGateway', Protocol: 'HTTP' },
       }),
       threshold: 5, comparisonOperator: gte, evaluationPeriods: 1, treatMissingData: cw.TreatMissingData.NOT_BREACHING,
+    });
+    // 会話の判定が遅れている間は、要注意の知らせと利用停止も進まない
+    alarm('TurnFlagDelayAlarm', '会話の判定が遅れている', '会話の判定（minorun-agent-turn-flag）が5分を超えて遅れている。要注意の知らせと利用停止も遅れる。Lambda のログで turn_flag_error を探す', {
+      metric: new cw.Metric({
+        namespace: 'AWS/Lambda', metricName: 'IteratorAge', statistic: 'Maximum', period: cdk.Duration.minutes(1),
+        dimensionsMap: { FunctionName: 'minorun-agent-turn-flag' },
+      }),
+      threshold: fiveMin.toMilliseconds(), comparisonOperator: cw.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 1, treatMissingData: cw.TreatMissingData.NOT_BREACHING,
     });
     const interceptorMetric = (metricName: string) => new cw.Metric({
       namespace: 'AWS/Lambda', metricName, statistic: 'Sum', period: fiveMin,

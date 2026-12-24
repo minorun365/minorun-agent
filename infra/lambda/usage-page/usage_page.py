@@ -1,14 +1,14 @@
 """利用量と概算コストを、スマホで数秒で読めるページにする（日本時間で1日を区切る）。
 
 画面はログインした管理者（ADMIN_EMAIL）だけが見られる（Cognito のマネージドログイン。/login → /callback で
-署名つきの cookie を置く）。JSON は外部のダッシュボードがブラウザから読むので、これまでどおり合言葉 ?k= で返す。
+署名つきの cookie を置く）。JSON は外部のダッシュボードがブラウザから読むので、合言葉をヘッダー x-page-token で受け取って返す（URL に入れるとアクセスログや履歴に残るため、?k= は受け付けない）。
 
   GET <関数URL>                          … 要約（今日の質問数・利用者数・評価・概算コスト）
   GET <関数URL>?v=hours&d=YYYY-MM-DD      … 1時間ごとの表（会話の数・質問の数・概算コスト）
   GET <関数URL>?v=list&d=YYYY-MM-DD&f=bad&p=2 … 質問の一覧（新しい順・50件ずつ。f で評価あり・良くない・自由入力に絞る）
   GET <関数URL>?v=slides&d=YYYY-MM-DD    … 利用者が作ったスライド（サムネイル・題・頼んだ質問・枚数・作成費）
   GET <関数URL>?v=videos&d=YYYY-MM-DD    … 利用者が資料から作った解説動画（ポスター・題・資料の名前・長さ・作成費）
-  GET <関数URL>?k=<合言葉>&format=json&d=YYYY-MM-DD … その日の要約・1時間ごと・質問の一覧・要注意の一覧（JSON）
+  GET <関数URL>?format=json&d=YYYY-MM-DD（ヘッダー x-page-token: <合言葉>）… その日の要約・1時間ごと・質問の一覧・要注意の一覧（JSON）
   （要約には、公開からの累計・直近7日の1日平均×30日の月額ペースも出す）
   EventBridge から15分おき … 今日の概算コストを MinorunAgent/EstimatedCostUsd に出す（アラームが見る）
 
@@ -96,8 +96,8 @@ TOKEN_METRICS = {"in": "InputTokenCount", "out": "OutputTokenCount",
 API_MODELS = {"claude-sonnet-5-5"}
 LABELS = {"claude_api": "Sonnet 5.5（回答・Claude API）", "opus_api": "Opus 5.5（スライド作成・Claude API）", "video_api": "Opus 5.5（解説動画・Claude API）", "sonnet": "Sonnet 5.5（回答・Bedrock）", "haiku": "Haiku 5.5（判定・要約・候補）", "opus": "Opus 5.5（スライド作成）", "ergo": "Amazon Ergo（回答・Bedrock）", "runtime": "AgentCore Runtime",
           "web_search": "AgentCore Web Search", "brave": "Brave", "x": "X検索", "kb": "ナレッジベースの検索"}
-REASONS = {"per_minute": "1分の上限", "daily_limit": "1日の上限", "bad_id": "IDの形", "too_long": "文字数", "stopped": "停止中", "banned": "利用停止"}
-FLAG_LABELS = {"off_topic": "目的外", "injection": "指示の書き換え", "personal_info": "個人情報", "bug_report": "不具合の報告", "abuse": "良識の逸脱"}
+REASONS = {"per_minute": "1分の上限", "daily_limit": "1日の上限", "daily_full": "全体の1日の上限", "bad_id": "IDの形", "too_long": "文字数", "stopped": "停止中", "banned": "利用停止"}
+FLAG_LABELS = {"off_topic": "目的外", "injection": "指示の書き換え", "personal_info": "個人情報", "bug_report": "不具合の報告", "abuse": "良識の逸脱", "undecided": "判定不能"}
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
 # 電話番号の形は保存側（agent/store.py）と同じ式。数字が続くだけで当てると、X の投稿番号や日付入りの URL まで伏せてしまう
 PHONE_JP = re.compile(r"(?<![\d-])(?:\+81[-\s]?\d{1,4}|0\d{1,4})[-\s]?\d{1,4}[-\s]?\d{3,4}(?![\d-])")
@@ -491,7 +491,7 @@ def _identifier(actor):
 
 
 def bans():
-    """利用停止の一覧（回数の表の pk=ban#a#… / ban#u#…）。新しい順"""
+    """利用停止の一覧（回数の表の pk=ban#a#… / ban#u#…）。新しい順。期限切れの停止は除く"""
     items, kwargs = [], {"TableName": AUDIENCE_TABLE, "ConsistentRead": True, "FilterExpression": "begins_with(pk, :p)",
                          "ExpressionAttributeValues": {":p": {"S": "ban#"}}}
     while True:
@@ -502,6 +502,9 @@ def bans():
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
     out = []
     for i in items:
+        expires = int(i.get("expires", {}).get("N", "0"))
+        if expires and expires <= time.time():
+            continue
         kind, value = i["pk"]["S"].split("#")[1:]
         at = i.get("at", {}).get("S", "")
         out.append({"identifier": ("A-" if kind == "a" else "G-") + value, "at": at, "source": i.get("source", {}).get("S", ""),
@@ -509,6 +512,7 @@ def bans():
                     "day": i.get("day", {}).get("S", "") or at[:10], "linked_from": i.get("linked_from", {}).get("S", ""),
                     "views": int(i.get("views", {}).get("N", "0")), "attempts": int(i.get("attempts", {}).get("N", "0")),
                     "seen_at": i.get("seen_at", {}).get("S", ""), "score": int(i.get("score", {}).get("N", "0")),
+                    "until": datetime.datetime.fromtimestamp(expires, JST).isoformat() if expires else "",
                     **{k: i.get(k, {}).get("S", "") for k in ("conv_pk", "conv_sk", "reviewed_at")}})
     return sorted(out, key=lambda b: b["at"], reverse=True)
 
@@ -591,6 +595,10 @@ def _ban_time(value):
         return f'{t:%Y/%-m/%-d}（{"月火水木金土日"[t.weekday()]}）{t:%H:%M:%S}'
     except ValueError:
         return "記録なし"
+
+
+def _ban_until(b):
+    return f' · {_ban_time(b["until"])} に自動で解除' if b.get("until") else ""
 
 
 def _ban_cause(b, items):
@@ -739,7 +747,7 @@ def _ban_row(b):
     new = '<span class="alert">新着</span>' if not b.get("reviewed_at") else '<span class="meta">確認済み</span>'
     return (f'<a class="ban-person" href="{html.escape(_url(v="bans", u=b["identifier"]))}">'
             f'<div class="ban-person-title"><strong>{html.escape(b["identifier"])}</strong>{new}</div>'
-            f'<div class="meta">停止 {_ban_time(b["at"])} · {html.escape(SOURCE_LABELS.get(b.get("source"), "停止"))}</div>'
+            f'<div class="meta">停止 {_ban_time(b["at"])} · {html.escape(SOURCE_LABELS.get(b.get("source"), "停止"))}{_ban_until(b)}</div>'
             f'<p>{html.escape(_mask(b.get("reason")) or ("停止済みのIDとの関連による停止" if b.get("source") == "linked" else "手動停止"))}</p>'
             f'<div class="meta">停止後のアクセス {b.get("views", 0)}回 · 送信の試行 {b.get("attempts", 0)}回</div></a>')
 
@@ -793,7 +801,7 @@ def render_bans(identifier=None, page=1):
             cause_rows = _ban_history(cause["identifier"])
             decisive = decisive or next((r for r in cause_rows if _caused_ban(r, cause)), None)
         content.append(f'<h2 class="ban-id">{html.escape(identifier)}</h2>'
-                       f'<div class="meta">停止 {_ban_time(b["at"])} · {html.escape(SOURCE_LABELS.get(b.get("source"), "停止"))}</div>'
+                       f'<div class="meta">停止 {_ban_time(b["at"])} · {html.escape(SOURCE_LABELS.get(b.get("source"), "停止"))}{_ban_until(b)}</div>'
                        '<div id="review-status" class="meta" role="status">' + ('確認済み' if b.get('reviewed_at') else '確認状態を保存中…') + '</div>')
         content.append(f'<div class="ban-visits"><div><span>停止後のアクセス</span><strong>{b.get("views", 0)}<small>回</small></strong></div>'
                        f'<div><span>質問・評価の送信試行</span><strong>{b.get("attempts", 0)}<small>回</small></strong></div></div>'
@@ -2035,7 +2043,8 @@ def handler(event, _context):
     q = event.get("queryStringParameters") or {}
     view, day = q.get("v"), q.get("d")
     if q.get("format") == "json":
-        if not hmac.compare_digest(q.get("k", ""), TOKEN):
+        sent = next((v for k, v in (event.get("headers") or {}).items() if k.lower() == "x-page-token"), "")
+        if not hmac.compare_digest(sent.encode(), TOKEN.encode()):
             return {"statusCode": 403, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "forbidden"}
         return {"statusCode": 200, "headers": {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"},
                 "body": json.dumps(as_json(day, q.get("u") or "all"), ensure_ascii=False, default=str)}

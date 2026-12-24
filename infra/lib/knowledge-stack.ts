@@ -200,7 +200,8 @@ export class KnowledgeStack extends cdk.Stack {
       architecture: lambda.Architecture.ARM_64, handler: 'x_search.handler',
       code: lambda.Code.fromAsset(path.join(currentDir, '../lambda/x-search'), { exclude: ['**/__pycache__', '**/*.pyc'] }),
       timeout: cdk.Duration.seconds(20), memorySize: 128,
-      environment: { X_SECRET_ID: xSecret.secretName, X_BUDGET_TABLE: xBudget.tableName, X_DAILY_CENTS: '500' },
+      environment: { X_SECRET_ID: xSecret.secretName, X_BUDGET_TABLE: xBudget.tableName, X_DAILY_CENTS: '500',
+        X_BOOST_CENTS: '1000', X_BOOST_UNTIL: '2026-12-20' },
       logGroup: new logs.LogGroup(this, 'XSearchLogs', {
         logGroupName: '/aws/lambda/minorun-agent-x-search', retention: logs.RetentionDays.ONE_MONTH,
       }),

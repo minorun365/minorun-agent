@@ -231,6 +231,16 @@ class UsagePageTests(unittest.TestCase):
         self.assertEqual(m._audience({'question':'これはテストです','anon':'random'}, {}), 'general')
         self.assertEqual(m._audience({'anon':'owner-browser'}, {'owner-browser'}), 'owner')
 
+    def test_json_takes_the_token_only_from_the_header(self):
+        def call(headers=None, **q):
+            return m.handler({'rawPath': '/admin/', 'requestContext': {'http': {'method': 'GET'}}, 'queryStringParameters': {'format': 'json', **q}, 'headers': headers or {}}, None)['statusCode']
+        with patch.object(m, 'as_json', return_value={}):
+            self.assertEqual(call({'x-page-token': 'test-only'}), 200)
+            self.assertEqual(call({'X-Page-Token': 'test-only'}), 200)
+            self.assertEqual(call(k='test-only'), 403)
+            self.assertEqual(call({'x-page-token': 'ちがう'}), 403)
+            self.assertEqual(call(), 403)
+
     def test_owner_registration_auth_csrf_and_validation(self):
         import json
         event = {'rawPath':'/admin/owner', 'requestContext':{'http':{'method':'POST'}},
@@ -397,6 +407,17 @@ class BanReviewTests(unittest.TestCase):
             self.assertEqual(args['Key']['pk']['S'],'ban#a#0123456789abcdef')
             self.assertIn('if_not_exists',args['UpdateExpression'])
 
+    def test_expired_ban_is_hidden_and_expiry_is_shown(self):
+        def row(value, **extra):
+            return {'pk': {'S': 'ban#a#' + value * 16}, 'at': {'S': '2026-12-25T10:00:00+09:00'}, 'source': {'S': 'guard'}, **extra}
+        until = int(dt.datetime(2026, 12, 26, 10, tzinfo=m.JST).timestamp())
+        with patch.object(m, 'ddb') as ddb, patch.object(m.time, 'time', return_value=until - 60):
+            ddb.scan.return_value = {'Items': [row('1', expires={'N': str(until - 60)}), row('2', expires={'N': str(until)}), row('3')]}
+            items = {b['identifier'][2]: b for b in m.bans()}
+        self.assertEqual(set(items), {'2', '3'})
+        self.assertIn('2026/12/26（土）10:00:00 に自動で解除', m._ban_row(items['2']))
+        self.assertNotIn('自動で解除', m._ban_row(items['3']))
+
     def test_changed_ban_is_not_marked_reviewed(self):
         class Changed(Exception): pass
         client=MagicMock();client.exceptions.ConditionalCheckFailedException=Changed
@@ -520,9 +541,9 @@ class JudgedBanTests(unittest.TestCase):
 class MaskTests(unittest.TestCase):
     """一覧の伏せ字：電話番号とメールアドレスは伏せ、貼られた URL の中の数字の並びは壊さない"""
     def test_url_digits_are_kept(self):
-        for text in ['https://x.com/addyosmani/status/2117512471930167377?a=EFD8rZUfs2joVB2FNTA&s=46',
-                     'https://speakerdeck.com/junjikoide/2026-11-13-fsipreevent-reinvent-no-arukikata-2026-v22',
-                     '[PR TIMES](https://prtimes.jp/main/html/rd/p/000000046.000109727.html) を見て']:
+        for text in ['https://example.com/user/status/1234567890123456789?a=ABC1xYZabc2deFG3HIJ&s=46',
+                     'https://example.com/slides/2026-11-13-sample-event-guide-2026-v22',
+                     '[お知らせ](https://example.com/main/html/rd/p/000000012.000123456.html) を見て']:
             self.assertEqual(m._mask(text), text)
 
     def test_phone_and_email_outside_url_are_masked(self):

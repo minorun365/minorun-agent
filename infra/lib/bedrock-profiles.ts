@@ -17,6 +17,12 @@ export type SourceModel =
   | 'global.anthropic.claude-opus-5-5'
   | 'us.amazon.ergo-1.0';
 
+/** 使うモデルだけを呼べるようにする resources。モデルを替えたら、渡す名前もここへ合わせる */
+export const modelArns = (stack: cdk.Stack, models: SourceModel[]): string[] => models.flatMap((model) => [
+  `arn:${stack.partition}:bedrock:*::foundation-model/${model.replace(/^(global|us)\./, '')}`,
+  `arn:${stack.partition}:bedrock:*:${stack.account}:inference-profile/${model}`,
+]);
+
 export class BedrockProfiles {
   private readonly map: Record<string, string> = {};
   readonly arns: string[] = [];

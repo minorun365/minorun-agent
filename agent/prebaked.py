@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+import after_event
+
 JST = datetime.timezone(datetime.timedelta(hours=9))
 _PATH = Path(__file__).with_name("prebaked.json")
 _DATA = json.loads(_PATH.read_text()) if _PATH.exists() else {"first": {}, "follow": {}}
@@ -90,10 +92,12 @@ def lookup(question, parent=None, today=None):
     return item if item and _fresh(item, today) else None
 
 
-def suggestions(item, rng=random):
-    """深掘り4つから2つと、別の話題の用意した質問1つ。"""
+def suggestions(item, rng=random, now=None):
+    """深掘り4つから2つと、別の話題の用意した質問1つ。会期後の別の話題は、現地の話題を外した中から選ぶ。"""
     picks = rng.sample(item["next"], min(2, len(item["next"])))
     others = [q for q, v in FIRST.items() if v["topic"] != item["topic"]]
+    if after_event.active(now):
+        others = [q for q in others if after_event.offered(q, FIRST[q]["topic"])]
     return picks + ([rng.choice(others)] if others else [])
 
 

@@ -17,7 +17,14 @@ SECRET = os.environ.get('X_SECRET_ID', 'minorun-agent/x-search')
 TABLE = os.environ.get('X_BUDGET_TABLE', 'minorun-agent-x-search')
 # 最悪ケースで予約する日次上限。検索結果の重複割引は見込まない。
 DAILY_CENTS = int(os.environ.get('X_DAILY_CENTS', '500'))
+# 催しの日だけ上げる上限。X_BOOST_UNTIL（UTC の日付、その日を含む）を過ぎると DAILY_CENTS に戻る。
+BOOST_CENTS = int(os.environ.get('X_BOOST_CENTS', '0'))
+BOOST_UNTIL = os.environ.get('X_BOOST_UNTIL', '')
 _token = None
+
+
+def _daily_cents(day):
+    return max(DAILY_CENTS, BOOST_CENTS) if day <= BOOST_UNTIL else DAILY_CENTS
 
 
 def _reserve(cents):
@@ -27,7 +34,7 @@ def _reserve(cents):
             TableName=TABLE, Key={'pk': {'S': 'budget#' + day}},
             UpdateExpression='ADD reserved_cents :cost',
             ConditionExpression='attribute_not_exists(reserved_cents) OR reserved_cents <= :remaining',
-            ExpressionAttributeValues={':cost': {'N': str(cents)}, ':remaining': {'N': str(DAILY_CENTS-cents)}})
+            ExpressionAttributeValues={':cost': {'N': str(cents)}, ':remaining': {'N': str(_daily_cents(day)-cents)}})
         return True
     except ClientError as e:
         if e.response['Error']['Code'] == 'ConditionalCheckFailedException':

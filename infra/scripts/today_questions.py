@@ -113,7 +113,7 @@ def _hit(word, text):
 
 def _page_rules():
     """監視ページの本人・動作テストの見分け方（usage_page._audience など）を、そのまま読み込んで返す"""
-    for k, v in {"PAGE_TOKEN": "today-questions", "SESSION_SECRET": "today-questions", "LOG_TABLE": LOG_TABLE, "RUNTIME_ARN": "-", "TOOLS_GATEWAY_ARN": "-",
+    for k, v in {"PAGE_TOKEN": "today-questions", "SESSION_SECRET": "-", "LOG_TABLE": LOG_TABLE, "RUNTIME_ARN": "-", "TOOLS_GATEWAY_ARN": "-",
                  "AWS_DEFAULT_REGION": REGION, "AWS_REGION": REGION}.items():
         os.environ.setdefault(k, v)
     folder = ROOT / "infra/lambda/usage-page"
@@ -159,10 +159,12 @@ def fetch_people(session):
     item = ddb.get_item(TableName=USAGE_TABLE, Key={"pk": {"S": "audience#owner"}}, ConsistentRead=True).get("Item", {})
     owners = set(item.get("actors", {}).get("SS", []))
     banned = set()
-    kwargs = {"TableName": USAGE_TABLE, "ProjectionExpression": "pk", "FilterExpression": "begins_with(pk, :p)",
+    kwargs = {"TableName": USAGE_TABLE, "ProjectionExpression": "pk, expires", "FilterExpression": "begins_with(pk, :p)",
               "ExpressionAttributeValues": {":p": {"S": "ban#"}}}
     for page in ddb.get_paginator("scan").paginate(**kwargs):
         for i in page["Items"]:
+            if 0 < int(i.get("expires", {}).get("N", "0")) <= dt.datetime.now().timestamp():
+                continue  # 期限切れの停止
             kind, value = i["pk"]["S"].split("#")[1:]
             banned.add(("A-" if kind == "a" else "G-") + value)
     return owners, banned
@@ -187,14 +189,15 @@ class PageRules:
 
 
 def fetch_page(start, end, token, url=PAGE_URL, timeout=60):
-    """監視ページの JSON（合言葉 ?k=）から範囲内の行と利用停止の識別子を読む。AWS のログインが要らない。
+    """監視ページの JSON（合言葉はヘッダー x-page-token）から範囲内の行と利用停止の識別子を読む。AWS のログインが要らない。
     JSON は1日単位なので、範囲がまたぐ日を順に読んで時刻で切る。行は数えるのに要る項目だけを残す"""
     import urllib.parse
     import urllib.request
     rows, banned, day = [], set(), start.date()
     while day <= (end - dt.timedelta(seconds=1)).date():
-        q = urllib.parse.urlencode({"k": token, "format": "json", "d": day.isoformat(), "u": "general"})
-        with urllib.request.urlopen(f"{url}?{q}", timeout=timeout) as res:
+        q = urllib.parse.urlencode({"format": "json", "d": day.isoformat(), "u": "general"})
+        req = urllib.request.Request(f"{url}?{q}", headers={"x-page-token": token})
+        with urllib.request.urlopen(req, timeout=timeout) as res:
             page = json.load(res)
         for i in page.get("questions", []):
             at = dt.datetime.fromisoformat(i["at"]).astimezone(JST)

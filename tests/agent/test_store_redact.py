@@ -4,8 +4,8 @@ import store
 
 class RedactTests(unittest.TestCase):
     def test_url_digits_are_kept(self):
-        for text in ['[PR TIMES](https://prtimes.jp/main/html/rd/p/000000046.000109727.html)',
-                     '[Qiita](https://qiita.com/ns_imz/items/c4b055932672109a82aa)']:
+        for text in ['[お知らせ](https://example.com/main/html/rd/p/000000012.000123456.html)',
+                     '[記事](https://example.com/user/items/c4b055932672109a82aa)']:
             self.assertEqual(store.redact(text), text)
 
     def test_phone_and_email_outside_url_are_redacted(self):

@@ -62,11 +62,15 @@ const EVENT_TOOLS = PUSH_PERIODS.filter((p) => p.tool && Date.now() < p.until).m
 // 会期が終わってから開いた画面（パックの AFTER_EVENT）。会期中の道具の問い・曜日や形式でセッションを選ぶ問い・
 // 現地の話題の束を外し、会期後の手書きの束（来年の準備・新発表・re:Cap）と残す話題だけにする（2026-12-16）
 export const afterEvent = (now = Date.now()) => now >= AFTER_EVENT.from;
+// 会期後は、残した話題の束からも現地向けの問い（hide）を外す。同じ束から2問出さない判定が配列の同一性を見るので、
+// 外す問いの無い束は元の配列を、ある束はここで1回だけ作った配列を、GROUPS と TECH_GROUPS の両方で使う
+const OFFERED: Record<string, string[]> = Object.fromEntries(Object.entries(TOPIC_GROUPS).map(([t, g]) =>
+  [t, afterEvent() && g.some((q) => AFTER_EVENT.hide.includes(q)) ? g.filter((q) => !AFTER_EVENT.hide.includes(q)) : g]));
 export const SEASON_GROUPS: string[][] = afterEvent() ? (EN ? AFTER_EVENT.questionsEn : AFTER_EVENT.questions).map((g) => [...g]) : [];
 export const GROUPS: string[][] = (EN
   ? (afterEvent() ? SEASON_GROUPS : GROUPS_EN)
   : afterEvent()
-    ? [...EVENT_TOOLS, ...SEASON_GROUPS, DISCOVERY[0], ...AFTER_EVENT.topics.map((t) => TOPIC_GROUPS[t] ?? [])]
+    ? [...EVENT_TOOLS, ...SEASON_GROUPS, DISCOVERY[0], ...AFTER_EVENT.topics.map((t) => OFFERED[t] ?? [])]
     : [TOOLS, ...EVENT_TOOLS, ...DISCOVERY, ...Object.values(TOPIC_GROUPS)]
 ).filter((g) => g.length);
 export const STARTERS = GROUPS.flat();
@@ -87,7 +91,7 @@ export const TECH_TOPICS = [
   'tech-agents', 'tech-bedrock', 'tech-ai-work', 'tech-output', 'kag-tech',
   'recent-updates', 'history-announcements', 'about-this-app',
 ];
-const TECH_GROUPS: string[][] = EN ? [] : [DISCOVERY[0], ...TECH_TOPICS.map((t) => TOPIC_GROUPS[t] ?? [])]
+const TECH_GROUPS: string[][] = EN ? [] : [DISCOVERY[0], ...TECH_TOPICS.map((t) => OFFERED[t] ?? [])]
   .filter((g) => g.length);
 
 // 推したい催しの問い・期限・割合はパックの文言（packs/<PACK>/web/pack-text.ts の写し）

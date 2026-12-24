@@ -4,7 +4,7 @@
   uv run --with boto3 python infra/scripts/ban.py add A-0123456789abcdef "理由"
   uv run --with boto3 python infra/scripts/ban.py remove A-0123456789abcdef
 
-停止の行は回数の表（minorun-agent-usage）の pk=ban#a#… / ban#u#… に置き、期限を付けない。
+停止の行は回数の表（minorun-agent-usage）の pk=ban#a#… / ban#u#… に置く。期限（expires）のある停止は自動で解け、ほかは無期限。
 入口の確認役がこの行を見て、評価・先読みを含むすべての要求を 403 で断る。
 同じ人の匿名IDとログインは確認役がつなげて両方を止めるので、解除するときは関連する停止も消し、累積点数をリセットする。
 """
@@ -42,9 +42,15 @@ if cmd == "list":
         if "LastEvaluatedKey" not in page:
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    shown = 0
     for i in sorted(items, key=lambda i: i.get("at", "")):
-        print(_ident(i["pk"]), i.get("at", ""), i.get("source", ""), i.get("reason") or i.get("linked_from", ""))
-    print(f"{len(items)}件")
+        until = int(i.get("expires", 0))
+        if until and until <= datetime.datetime.now(JST).timestamp():
+            continue  # 期限切れ。DynamoDB が行を消すまで残っているだけ
+        shown += 1
+        state = f"{datetime.datetime.fromtimestamp(until, JST):%m/%d %H:%M} まで" if until else "無期限"
+        print(_ident(i["pk"]), i.get("at", ""), state, i.get("source", ""), i.get("reason") or i.get("linked_from", ""))
+    print(f"{shown}件")
 elif cmd == "add" and len(sys.argv) >= 3:
     TABLE.put_item(Item={"pk": _pk(sys.argv[2]), "source": "manual", "reason": sys.argv[3] if len(sys.argv) > 3 else "",
                          "at": datetime.datetime.now(JST).isoformat(timespec="seconds")})

@@ -5,16 +5,18 @@
 """
 from pathlib import Path
 
+import datetime
 import json
 import re
 import secrets
 
+import after_event
 import boto3
 import fallback
 import pack
 import usage
 
-from settings import MODEL_AUX, MODEL_AUX_API, REGION, bedrock_id
+from settings import JST, MODEL_AUX, MODEL_AUX_API, REGION, bedrock_id
 
 _bedrock = boto3.client("bedrock-runtime", region_name=REGION)
 
@@ -104,20 +106,26 @@ def summarize(heading, transcript):
 
 
 NEXT = (Path(__file__).with_name("next.local.txt").read_text().strip() if Path(__file__).with_name("next.local.txt").exists() else "")
+NEXT_AFTER = (Path(__file__).with_name("next_after.local.txt").read_text().strip() if Path(__file__).with_name("next_after.local.txt").exists() else "")
+# 3つ目の候補（別の話題）の切り口。会期後は data/after-event.json の angles を使う
+ANGLES = (
+    "最近のAWSサービスの更新（生成AI以外も）",
+    "Jam・GameDay・チョークトークから参加目的に合うセッションを探す",
+    "会期の曜日と昼前・昼食後からセッションを探す",
+    "ラスベガスでの食事や移動",
+    "参加者の交流やコミュニティ",
+    "みのるんの技術ナレッジやこのアプリの作り",
+)
 
 
 def suggest_next(current, shelf, question, answer="", lang="ja"):
     """次の質問の候補を3つ（深掘り2つ＋別の話題1つ）作る。answer があれば回答で触れなかった続きを聞かせる。失敗したら空。"""
     past = "、".join(s["heading"] for s in shelf[-4:]) or "（なし）"
     text = f"いまの話題: {current or '（なし）'}\nこれまでの話題: {past}\n直前の質問: {question}"
-    angle = secrets.choice((
-        "最近のAWSサービスの更新（生成AI以外も）",
-        "Jam・GameDay・チョークトークから参加目的に合うセッションを探す",
-        "会期の曜日と昼前・昼食後からセッションを探す",
-        "ラスベガスでの食事や移動",
-        "参加者の交流やコミュニティ",
-        "みのるんの技術ナレッジやこのアプリの作り",
-    ))
+    after = after_event.active()
+    if after:
+        text = f"今日: {datetime.datetime.now(JST).date().isoformat()}（日本時間）\n{text}"
+    angle = secrets.choice(after_event.ANGLES if after else ANGLES)
     text += f"\n今回の別の話題の切り口: {angle}。直前やこれまでの話題と重なるなら他の話題を選ぶ。"
     if answer:
         text += f"\n直前の回答（この続きを深掘りにする）: {answer[:600]}"
@@ -126,7 +134,7 @@ def suggest_next(current, shelf, question, answer="", lang="ja"):
         # 英語の画面：候補も英語の短い問いにする（日本語の24字の代わりに60字まで）
         text += "\n利用者は英語の画面を使っている。3つとも自然な英語の短い質問（1つ60字以内）で書く。"
     try:
-        raw = _ask(pack.value("topics.NEXT", NEXT), text, 300, "suggest")
+        raw = _ask(pack.value("topics.NEXT_AFTER", NEXT_AFTER) if after else pack.value("topics.NEXT", NEXT), text, 300, "suggest")
         # 言い直して配列を2つ続けて返すことがあるので、最後に読める配列（言い直した方）を使う
         items = next(json.loads(m) for m in reversed(re.findall(r"\[[^\[\]]*\]", raw)) if _json_ok(m))
         items = [re.sub(r"\s+", " ", str(i)).strip() for i in items if str(i).strip()]

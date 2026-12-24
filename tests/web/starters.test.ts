@@ -81,6 +81,13 @@ test('会期後は現地の話題を外し、来年の準備・新発表・re:Ca
     assert.ok(!GROUPS.includes(tg[t]), `${t} が残っている`);
   }
   assert.ok(!STARTERS.includes('re:Inventまであと何日？'));
+  // 残した話題の中の現地向けの問いも出さない。hide の綴り違いで外れないよう、元の束に実在することも見る
+  const all = new Set(Object.values(tg).flat());
+  for (const q of AFTER_EVENT.hide) {
+    assert.ok(all.has(q), `用意した質問に無い: ${q}`);
+    assert.ok(!STARTERS.includes(q), `${q} が残っている`);
+  }
+  for (const t of AFTER_EVENT.topics) assert.ok(tg[t]?.length, `話題が無い: ${t}`);
   const season = new Set(SEASON_GROUPS.flat());
   for (let i = 0; i < 300; i++) {
     const got = pickStarters(3);

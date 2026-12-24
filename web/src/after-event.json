@@ -1,0 +1,23 @@
+{
+  "from": "2026-12-05T00:00:00-08:00",
+  "topics": [
+    "future-invent", "prep-approval", "after-recap", "community-programs", "recent-updates", "history-announcements",
+    "tech-agents", "tech-bedrock", "tech-ai-work", "tech-output", "kag-tech", "kag-activities",
+    "about-minorun-kag", "minorun-books", "about-this-app"
+  ],
+  "hide": [
+    "同僚と別々のセッションを取るのはあり？", "初日でついていけなかったら予定はどう変える？",
+    "部屋が取れない人を日替わりで泊めた話って？", "キーノートの前方席に座れる制度って？",
+    "カグカグのグッズは展示会で何がもらえる？", "みのるんに現地で会うには？",
+    "みのるんは現地で現金を使う？", "みのるんを現地で見つける目印は何？",
+    "みのるんはリュック一つで渡米するの？", "ジャケットのリクエスト締切はいつ？"
+  ],
+  "angles": [
+    "re:Invent 2026で発表された新サービス・新機能",
+    "最近のAWSサービスの更新（生成AI以外も）",
+    "帰国後のre:CapやJAWS-UGなど国内の勉強会",
+    "来年のre:Inventに向けた準備（予算・資格・渡航支援・社内の相談）",
+    "発表された機能の試し方や学び方",
+    "みのるんの技術ナレッジやこのアプリの作り"
+  ]
+}

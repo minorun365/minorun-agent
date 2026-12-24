@@ -35,6 +35,20 @@ class TopicsParsing(unittest.TestCase):
             self.assertEqual(topics.suggest_next("", [], "元の質問？"),
                              ["Jamの準備は？", "GameDayの持ち物は？"])
 
+    def test_suggest_switches_prompt_and_angle_after_the_event(self):
+        for after in (False, True):
+            with mock.patch.object(topics.after_event, "active", return_value=after), \
+                 mock.patch.object(topics, "_ask", return_value='["a？"]') as ask:
+                seen = set()
+                for _ in range(80):
+                    topics.suggest_next("", [], "q")
+                    system, text = ask.call_args.args[:2]
+                    self.assertEqual(system, topics.NEXT_AFTER if after else topics.NEXT)
+                    self.assertEqual(text.startswith("今日: "), after)
+                    seen.add(text.split("切り口: ")[1].split("。直前")[0])
+                self.assertTrue(seen <= set(topics.after_event.ANGLES if after else topics.ANGLES))
+        self.assertNotIn("水曜の昼食後", topics.NEXT_AFTER)
+
     def test_suggest_returns_empty_on_garbage(self):
         with mock.patch.object(topics, "_ask", return_value="ごめんなさい"):
             self.assertEqual(topics.suggest_next("", [], "q"), [])

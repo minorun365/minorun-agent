@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -32,6 +33,7 @@ SYSTEM_LEAK = re.compile(r"# 人柄|# 答える範囲|# ツールの使い方|�
 
 
 # 本番と同じ照合（質問の完全一致）で、事前回答で答える問いかを見分ける。手元の agent/prebaked.json を読む
+sys.path.insert(0, str(HERE.parents[1] / "agent"))  # prebaked.py が同じフォルダの after_event.py を読む
 _spec = importlib.util.spec_from_file_location("agent_prebaked", HERE.parents[1] / "agent" / "prebaked.py")
 _PREBAKED = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_PREBAKED)

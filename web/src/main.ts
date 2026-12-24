@@ -44,7 +44,7 @@ type AgentEvent =
   | { type: 'error'; message: string }
   | { type: 'done' };
 
-// 検証用（Simulator はタップできないため）：?ask=質問・?compose=1・?limit=1（上限の場面）・?theme=dark（ダークの案）
+// ?ask=質問 は入力欄に入れるところまで（送信は本人が押す）。検証用：?compose=1・?limit=1（上限の場面）・?theme=dark（ダークの案）
 const params = new URLSearchParams(location.search);
 if (params.get('theme') === 'dark') {
   document.documentElement.dataset.theme = 'dark';
@@ -508,8 +508,15 @@ const submitTyped = () => {
   if (attachedDocs.length) { docGo.click(); return; }
   if (!canSend()) return;
   const text = q.value.trim() || NO_TEXT;
-  send(slidesMode && wantsSlidesHint(text) ? slidesRequest(text) : text, q, 'typed');
+  // リンクの質問をそのまま送ったときは、監視で見分けられるように出どころを link と記録する（添付つきは自由入力）
+  const fromLink = !attached && text === params.get('ask')?.slice(0, q.maxLength).trim();
+  send(slidesMode && wantsSlidesHint(text) ? slidesRequest(text) : text, q, fromLink ? 'link' : 'typed');
 };
+function prefill(text: string) {
+  if (busy || canSend()) return;  // もう質問した・書き始めた人の入力を置き換えない
+  q.value = text.slice(0, q.maxLength);
+  openCompose(); growInput(); renderSlideChip();
+}
 
 function openCompose() {
   layoutViewport.begin(innerWidth, visibleHeight(innerHeight, window.visualViewport?.height));
@@ -666,7 +673,7 @@ const DAILY_LIMIT_GUEST = DAILY_LIMIT + tr('\n\n右上のアイコンから Goog
 let busy = false, turnVersion = 0;
 type Via = 'typed' | 'ai' | 'starter' | 'link';
 let lastVia: Via = 'typed', lastImage: Blob | null = null;
-async function send(text: string, fromEl?: HTMLElement, via: Via = 'link', retryImage: Blob | null = null) {
+async function send(text: string, fromEl: HTMLElement | undefined, via: Via, retryImage: Blob | null = null) {
   if (busy) return;
   // 添付は自由入力のときだけ送る。「もう一度送る」は前の画像を上げ直す
   const picture = via === 'typed' && fromEl === q ? attached : retryImage;
@@ -1118,7 +1125,8 @@ function continueAfterLogin(pending: Pending | null) {
 setTimeout(() => { if (!has('started')) greet.classList.add('on'); }, 1500);
 
 const ask = params.get('ask');
-if (ask) setTimeout(() => send(ask), 800);
+// 自動では送らない。開いただけの人の名前で、本人が書いていない質問が送られてしまうため
+if (ask) setTimeout(() => prefill(ask), 800);
 if (params.get('compose')) setTimeout(openCompose, 800);
 
 // 開発時に採用済みの全素材を同じ画面で点検する。

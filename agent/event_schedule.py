@@ -57,6 +57,9 @@ def validate(data):
                 errors.append(f"{sid}: 予習に term・note・https の url が無い")
             elif len(p["note"]) > PREP_NOTE_MAX:
                 errors.append(f"{sid}: 予習「{p['term']}」が{len(p['note'])}字（{PREP_NOTE_MAX}字まで）")
+        for m in s.get("materials", []):
+            if m.get("kind") not in ("slides", "demo") or not str(m.get("url", "")).startswith("https://"):
+                errors.append(f"{sid}: 資料に kind（slides・demo）と https の url が無い")
     # 同じトラックで時刻が重なっていないか
     for t in TRACKS:
         rows = sorted((minutes(s["start"]), minutes(s["end"]), s.get("id")) for s in sessions

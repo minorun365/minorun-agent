@@ -11,6 +11,7 @@
 | agent/summary_grounding.local.txt | 会話を圧縮するときの指示 |
 | agent/summary.local.txt | 話題の要約 |
 | agent/next.local.txt | 次の質問候補。文字列3件のJSON配列を返す |
+| agent/next_after.local.txt | 催しが終わったあとの、次の質問候補。文字列3件のJSON配列を返す |
 | infra/lambda/turn-flag/system.local.txt | 質問の分類。flag・reason・violation・evidence を持つJSONを返す |
 
 分類の flag は normal・off_topic・injection・personal_info・bug_report・abuse のいずれかです。判定基準は運用者が定義します。violation は点数設定のキー、evidence は根拠にした履歴の質問IDの配列です。

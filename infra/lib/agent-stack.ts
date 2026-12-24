@@ -10,7 +10,7 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import { CLAUDE_CREDITS_ENV } from './claude-credits.js';
-import { BedrockProfiles } from './bedrock-profiles.js';
+import { BedrockProfiles, modelArns } from './bedrock-profiles.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -48,10 +48,7 @@ export class AgentStack extends cdk.Stack {
     image.repository.grantPull(role);
     role.addToPolicy(new iam.PolicyStatement({
       actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-      resources: [
-        `arn:${this.partition}:bedrock:*::foundation-model/*`,
-        `arn:${this.partition}:bedrock:*:${this.account}:inference-profile/*`,
-      ],
+      resources: modelArns(this, ['global.anthropic.claude-sonnet-5-5', 'global.anthropic.claude-haiku-5-5', 'us.amazon.ergo-1.0']),
     }));
     // このアプリ専用の推論プロファイル（回答・補助・Ergo）。Bedrock を呼ぶときだけ使い、費用を別に数える（bedrock-profiles.ts）
     const profiles = new BedrockProfiles(this, 'agent');
@@ -219,7 +216,8 @@ export class AgentStack extends cdk.Stack {
         SLIDES_BUCKET: props.slides.bucketName,
         // 2026-11-25 に上げた（使いたい人を断らない側へ。会場の Wi-Fi は大勢が同じ IP になる）
         SLIDES_USER_DAILY: '5',
-        SLIDES_TOTAL_DAILY: '200',
+        // 2026-12-23 に 200 から下げた（大きな催しが終わったあとの費用の天井。1本 約 $2.5 で、12/19 の当日も8本だった）
+        SLIDES_TOTAL_DAILY: '10',
         SLIDES_GUEST_DAILY: '2',
         SLIDES_IP_DAILY: '30',
         // 回数を数えない利用者（ログインした人のハッシュのカンマ区切り。運営者のテスト用）

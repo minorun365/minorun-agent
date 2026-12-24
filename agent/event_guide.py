@@ -82,6 +82,8 @@ def _full(s):
         out["sponsor"] = True
     if s.get("prep"):
         out["prep"] = s["prep"]
+    if s.get("materials"):
+        out["materials"] = s["materials"]
     return out
 
 
@@ -92,6 +94,8 @@ def _short(s):
         out["sponsor"] = True
     if s.get("prep"):
         out["prep_terms"] = [p["term"] for p in s["prep"]]
+    if s.get("materials"):  # 当日に登壇者が公開した資料（2026-12-19 追加）。URL だけなので短い形にもそのまま載せる
+        out["materials"] = [{k: m[k] for k in ("kind", "url") if m.get(k)} for m in s["materials"]]
     return out
 
 
@@ -177,7 +181,9 @@ def guide(time_text="", query="", track=""):
     out = {"event": {k: ev[k] for k in ("name", "organizer", "date", "weekday", "reception", "open", "close", "venue", "url") if ev.get(k)},
            "status": _status(ev["date"]), "when": _when(ev["date"], ev.get("weekday", "")), "as_of": data.get("as_of", ""),
            "note": ("時刻・トラック・登壇者はこの結果だけを根拠にします。予定は変わることがあります。"
-                    "prep は re:Invent 2026 までの発表の予習で、unverified が付いたものは告知ページの説明として紹介します")}
+                    "prep は re:Invent 2026 までの発表の予習で、unverified が付いたものは告知ページの説明として紹介します。"
+                    "materials は登壇者が当日に X などで公開した資料（slides はスライド、demo はデモページ）です。資料を聞かれたらその URL を出典として添え、"
+                    "materials の無い回は「まだ公開が見つかっていない」と伝えて、URL を作りません")}
     out["note"] = (f"開催日は「{out['when']}」と書き、「今日」「明日」とは書きません。"
                    "もう始まっているか・終わったかを聞かれたときだけ status（today・upcoming・finished。日本時間）を根拠にします。") + out["note"]
     if out["status"] == "finished":

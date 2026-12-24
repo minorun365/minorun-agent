@@ -1,4 +1,6 @@
 // 画面の固有の文言（英語の挨拶・時計・1日の上限の文・推したい催しの問い）。packs/build.mjs が web/src/pack-text.ts へ写す
+import season from './after-event.json';
+
 export const GREET_EN = "Hi, I'm Minorun!<br>Ask me anything about AWS re:Invent 2026.";
 // 上に出す時計（左から順に）
 export const CLOCKS = [
@@ -31,17 +33,14 @@ export const PUSH_RATE = 0.5;
 // 初回の質問の例を会期後の話題だけに絞り、下の手書きの束から1問を必ず入れる（web/src/starters.ts）。
 // 手書きの問いはナレッジベースと道具（search_community_events など）で答える。
 export const AFTER_EVENT = {
-  from: Date.parse('2026-12-05T00:00:00-08:00'),
-  // 初回の候補に残す話題（現地の移動・会場・ホテル・紛失などの束は外す）
-  topics: [
-    'future-invent', 'prep-approval', 'after-recap', 'community-programs', 'recent-updates', 'history-announcements',
-    'tech-agents', 'tech-bedrock', 'tech-ai-work', 'tech-output', 'kag-tech', 'kag-activities',
-    'about-minorun-kag', 'minorun-books', 'about-this-app',
-  ],
+  from: Date.parse(season.from),
+  // 初回の候補に残す話題と、その中で出さない現地向けの問い（回答のあとの候補 agent/after_event.py と同じ値。正本は data/after-event.json）
+  topics: season.topics,
+  hide: season.hide,
   questions: [
     ['来年のre:Inventへ今やる準備は？', '来年に向けて取るならどのAWS資格？', '来年の参加費はいくら見込む？', 'パスポートの期限はいつ確かめる？', '来年の参加を上司にどう相談する？'],
     ['re:Invent 2026の主な発表は？', 'Amazon Ergoって何？', 'AWS Contextは何ができる？', 'DuckDBで動くAthenaは何が良い？', 'Kiro reviewerは何をしてくれる？', 'AI cost governanceって何？', '発表の日本語まとめはどこで読める？'],
-    ['年末年始のre:Capイベントは？', '東京で行けるre:Capは？', 'オンラインで見られるre:Capは？', '1月にあるre:Capイベントは？', '関西で開かれるre:Capは？', 're:CapでLTするなら何を話す？'],
+    ['年末年始のre:Capイベントは？', '東京で行けるre:Capは？', 'オンラインで見られるre:Capは？', '1月にあるre:Capイベントは？', '関西で開かれるre:Capは？'],
   ],
   questionsEn: [
     ['How should I prepare for re:Invent next year?', 'Which AWS cert should I aim for next year?', 'How much should I budget for next year?'],

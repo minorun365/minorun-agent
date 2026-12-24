@@ -12,6 +12,7 @@ async def verify(call):
     env = fn['Environment']['Variables']
     assert fn['State'] == 'Active' and fn['LastUpdateStatus'] == 'Successful'
     assert env['X_DAILY_CENTS'] == '500'
+    assert env['X_BOOST_CENTS'] == '1000' and env['X_BOOST_UNTIL'] == '2026-12-20'
     assert env['X_SECRET_ID'] == 'minorun-agent/x-search'
     assert env['X_BUDGET_TABLE'] == 'minorun-agent-x-search'
     secret = await api('secretsmanager', 'DescribeSecret', SecretId=env['X_SECRET_ID'])

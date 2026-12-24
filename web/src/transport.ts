@@ -19,12 +19,13 @@ export const REFUSED_EN: Record<string, string> = {
   stopped: "It's busy right now. Please try again in a little while.",
   per_minute: 'Please wait a moment before sending again.',
   daily_limit: "That's all for today. Questions reset at midnight Japan time.",
+  daily_full: "Questions are full for today. They reset at midnight Japan time.",
   image_limit: 'You have reached the daily image limit. You can keep asking text-only questions.',
   image_full: 'Image uploads are full for today. You can keep asking text-only questions.',
   banned: 'Use beyond reasonable bounds was detected. You can no longer use this app.',
   session_owner: "This conversation can't continue. Please close the page and open it again.",
 };
-const REFUSALS = new Set(['banned', 'daily_limit', 'per_minute', 'too_long', 'bad_id', 'stopped', 'image_limit', 'image_full']);
+const REFUSALS = new Set(['banned', 'daily_limit', 'daily_full', 'per_minute', 'too_long', 'bad_id', 'stopped', 'image_limit', 'image_full']);
 // 先読みは1回15秒で打ち切り、もう1回だけ送り直す。サーバーが返し終えていても応答が届かず止まることがある（10/27（火）に3件。
 // いずれも Runtime は0.3秒で返し終えていた）。1回目で入れ物は起きているので、送り直しはすぐ返る。
 // 8秒だった11/15（日）は、しばらく使われず入れ物を作り直した先読み（起動に最大7秒・準備に約3秒）が3件とも8秒を超え、

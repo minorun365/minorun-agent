@@ -36,5 +36,8 @@
  {"q": "AI Builders Dayで16時のトラックBは？", "tools": ["get_event_sessions"]},
  {"q": "AI Builders DayでAgentCore Memoryの話をする回は？", "tools": ["get_event_sessions"]},
  {"q": "次に行けるJAWS-UGの勉強会は？", "tools": ["search_community_events"]},
- {"q": "大阪で開かれるAWSの勉強会を教えて", "tools": ["search_community_events"]}
+ {"q": "大阪で開かれるAWSの勉強会を教えて", "tools": ["search_community_events"]},
+ {"q": "パワポ作るマンと同じことやるにはどうしたらいい？", "tools": ["search_2026"]},
+ {"q": "関西で開かれるre:Capは？", "tools": ["search_2026", "search_community_events"]},
+ {"q": "AI Builders Dayの懇親会やお昼はある？", "tools": ["get_event_sessions"]}
 ]
